@@ -123,7 +123,33 @@ func analyticsFrameCSP(origin string) string {
 		connect = "connect-src " + origin
 		img = "img-src " + origin
 	}
-	return policy + "; " + connect + "; " + img + "; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+	// sandbox allow-scripts (no allow-same-origin) keeps the document on an
+	// opaque origin even when it is opened top-level, where the embedding
+	// iframe's sandbox attribute does not apply.
+	return policy + "; " + connect + "; " + img + "; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+}
+
+// analyticsFrameInertHTML is served when the requested script does not match
+// the stored analytics script URL. It has no script element at all.
+const analyticsFrameInertHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Analytics</title>
+</head>
+<body></body>
+</html>
+`
+
+// analyticsFrameSrcAllowed reports whether the src query value is exactly the
+// stored script URL of an enabled integration. The console always passes the
+// stored value, so anything else is an attacker-supplied URL.
+func (s *Server) analyticsFrameSrcAllowed(src string) bool {
+	s.platformAnalyticsMu.RLock()
+	settings := s.platformAnalytics
+	s.platformAnalyticsMu.RUnlock()
+	return settings.Enabled && src != "" && src == settings.ScriptURL
 }
 
 // analyticsFrame serves the isolated analytics document. It must be frameable
@@ -135,6 +161,11 @@ func (s *Server) analyticsFrame(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", analyticsFrameCSP(origin))
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("Cache-Control", "no-store")
+	if !s.analyticsFrameSrcAllowed(r.URL.Query().Get("src")) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(analyticsFrameInertHTML))
+		return
+	}
 	// s.assets serves the embedded analytics-frame.html (and the
 	// analytics-frame.js it loads) with the right content type.
 	s.assets.ServeHTTP(w, r)
