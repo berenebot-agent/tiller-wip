@@ -1064,9 +1064,9 @@ function providerCard(provider) {
   const usage = providerQuotaHTML(provider) + providerCostHTML(provider);
   return `<article class="provider-card${provider.enabled ? '' : ' provider-card-disabled'}${provider.last_refresh_error ? ' provider-card-error' : ''}" data-provider-id="${h(provider.id)}" data-provider-name="${h(provider.name.toLowerCase())}" data-provider-type="${h(providerLabel.toLowerCase())}">
     <button class="provider-card-browse" type="button" data-provider-open="${h(provider.id)}" aria-label="Browse ${h(provider.name)} models">${providerMark(provider.type, providerLabel, 'provider-card-mark')}<span class="provider-card-identity"><strong>${h(provider.name)}</strong><small>${h(providerLabel)}</small></span>${badge(healthy, stateLabel, healthy ? 'good' : provider.enabled ? 'warn' : 'neutral')}</button>
-    <dl class="provider-card-facts"><div><dt>Models</dt><dd>${h(provider.available_model_count)}${retired ? `<small> +${h(retired)} retired</small>` : ''}</dd></div><div><dt>API</dt><dd class="provider-card-protocols">${(provider.protocols || []).map(p => `<span class="protocol">${h(p)}</span>`).join('') || '<span class="meta-line">Default</span>'}</dd></div><div><dt>Models refreshed</dt><dd title="${h(date(provider.last_refresh_at))}">${h(refreshed)}</dd></div></dl>
     ${provider.last_refresh_error ? `<p class="provider-card-alert">${h(provider.last_refresh_error)}</p>` : ''}
     ${usage ? `<div class="provider-usage">${usage}</div>` : ''}
+    <div class="provider-card-facts"><span class="provider-card-models"><b>${h(provider.available_model_count)}</b> ${provider.available_model_count === 1 ? 'model' : 'models'}${retired ? `<small> +${h(retired)} retired</small>` : ''}</span><span class="provider-card-protocols" aria-label="API">${(provider.protocols || []).map(p => `<span class="protocol">${h(p)}</span>`).join('') || '<span class="protocol">default</span>'}</span><span class="provider-card-refreshed" title="Models refreshed ${h(date(provider.last_refresh_at))}">refreshed ${h(refreshed)}</span></div>
   </article>`;
 }
 const metric = (value, label, alert = false) => `<div class="metric${alert ? ' is-alert' : ''}"><strong>${h(value)}</strong><span>${h(label)}</span></div>`;
@@ -1089,22 +1089,25 @@ function providerQuotaDataHTML(provider) {
   // Not-connected is a pre-condition, not a failure: the provider exists but
   // the OAuth sign-in (or API key) has not supplied a credential yet.
   if (!snap || snap.reason === 'not connected' || status.not_connected) return '<p class="provider-quota-status">Quota: connect to see usage</p>';
-  if (!snap.available) return `<p class="provider-quota-status">${h(quotaUnavailableLabel(snap.reason))}</p>`;
+  if (!snap.available) return `<p class="provider-quota-status is-attention">${h(quotaUnavailableLabel(snap.reason))}</p>`;
   const windows = snap.windows || [];
   if (!windows.length) return '<p class="provider-quota-status">No quota reported</p>';
   const rows = windows.map(w => {
     const pct = w.used_percent == null ? null : Math.max(0, Math.min(100, Number(w.used_percent)));
     const minutes = w.resets_at ? Math.max(0, Math.ceil((new Date(w.resets_at) - Date.now()) / 60000)) : null;
-    const reset = minutes == null ? '' : minutes >= 1440
-      ? ` · ${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h left`
-      : ` · ${Math.floor(minutes / 60)}h ${minutes % 60}m left`;
+    const reset = minutes == null ? ''
+      : minutes >= 1440 ? `resets in ${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
+      : minutes >= 60 ? `resets in ${Math.floor(minutes / 60)}h ${minutes % 60}m`
+      : `resets in ${minutes}m`;
     // A window with no percentage but a remaining amount (e.g. Ollama purchased
     // credit balance, in USD) shows "$N.NN left" instead of a bar; only a window
     // with neither is treated as unlimited.
-    let detail = 'Unlimited';
-    if (pct != null) detail = `${Math.round(pct)}% used`;
-    else if (w.remaining != null) detail = `$${Number(w.remaining).toFixed(2)} left`;
-    return `<div class="provider-quota-window"><strong>${h(w.label)}</strong>${pct == null ? '' : `<progress max="100" value="${pct}" aria-label="${h(w.label)} quota used"></progress>`}<span>${detail}${h(reset)}</span></div>`;
+    let value = '<span class="provider-quota-value is-quiet">Unlimited</span>';
+    if (pct != null) value = `<span class="provider-quota-value"><b>${Math.round(pct)}</b>% used</span>`;
+    else if (w.remaining != null) value = `<span class="provider-quota-value"><b>$${Number(w.remaining).toFixed(2)}</b> left</span>`;
+    // Tone escalates as a window fills so an exhausted limit reads at a glance.
+    const tone = pct == null ? '' : pct >= 90 ? ' is-critical' : pct >= 75 ? ' is-warn' : '';
+    return `<div class="provider-quota-window${tone}"><div class="provider-quota-head"><span class="provider-quota-label"><strong>${h(w.label)}</strong>${reset ? `<small>${h(reset)}</small>` : ''}</span>${value}</div>${pct == null ? '' : `<progress max="100" value="${pct}" aria-label="${h(w.label)} quota used"></progress>`}</div>`;
   });
   // Show up to three bars inline (5h/weekly/monthly for plan providers);
   // collapse anything beyond that (e.g. org spend caps) behind a toggle.
