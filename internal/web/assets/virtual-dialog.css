@@ -68,6 +68,9 @@
 .attempt-route { min-width: 0; }
 .attempt-route code { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .attempt-status { font: 700 11px var(--mono); }
+.activity-attempt:has(.activity-reasoning-warning) { grid-template-columns: 19px minmax(0, 1fr) auto auto; }
+.activity-reasoning-warning { width: 18px; height: 18px; padding: 0; border: 1px solid #a87920; border-radius: 50%; background: #fff8e7; color: #805500; font: 700 12px var(--mono); cursor: pointer; }
+.activity-reasoning-warning:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 /* One-line summary inside an error box. The model name stays the primary label;
    the summary answers "what went wrong" without a click, and the full error
    class plus provider message live in #error-dialog. */

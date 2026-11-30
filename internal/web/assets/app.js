@@ -2787,13 +2787,12 @@ function activityDetailHTML(row, kind) {
   const showResolved = kind === 'table' || fixedAttempt?.result === 'success' || !row.error_text;
   const previewFallback = row.fallback_used && !row.attempts?.length && fixedAttempt?.result === 'success' &&
     (row.has_request_body || row.has_response_body);
-  const resolved = showResolved && (singleAttempt || previewFallback) ? `<div class="attempt-sequence">${activityAttemptDetails(fixedAttempt, previewFallback ? Math.max(0, (row.attempt_rows || 1) - 1) : 0)}</div>` : '';
+  const resolved = showResolved && (singleAttempt || previewFallback) ? `<div class="attempt-sequence">${activityAttemptDetails(fixedAttempt, previewFallback ? Math.max(0, (row.attempt_rows || 1) - 1) : 0, row.reasoning_stripped)}</div>` : '';
   const sequence = singleAttempt ? '' : attemptSequence(row);
   const error = singleAttempt ? '' : requestErrorHTML(row, kind);
   const loadError = row.attemptsError ? `<div class="attempt-sequence">${activityErrorBox({ route: errorRouteLabel(row.resolved_provider, row.resolved_model, row.requested_model), status: 'details', summary: row.attemptsError, extra: `<button type="button" class="activity-retry" data-activity-retry="${h(row.id)}">Retry</button>` })}</div>` : '';
   const pending = activityNeedsAttempts(row) ? '<span class="activity-detail-pending" aria-hidden="true">…</span>' : '';
-  const reasoning = row.reasoning_stripped ? '<span class="activity-reasoning-warning" title="Unverifiable reasoning history was omitted during protocol translation.">Reasoning history omitted</span>' : '';
-  return `${resolved}${sequence}${error}${reasoning}${loadError}${pending}`;
+  return `${resolved}${sequence}${error}${loadError}${pending}`;
 }
 function resolvedActivity(row) { return activityDetailHTML(row, 'table'); }
 function activityCardDetail(row) { return activityDetailHTML(row, 'card') + `<div class="history-meta">${rowCache(row)}</div>`; }
@@ -2974,7 +2973,7 @@ async function openActivity(client) {
   await loadActivity();
 }
 async function openModelActivity(model, kind) { activityState.kind = kind; activityState.client = null; activityState.modelID = model.id; activityState.modelName = model.canonical_model_id; activityState.offset = 0; activityState.search = ''; $('#activity-search').value = ''; $('#activity-title').textContent = `${model.canonical_model_id} activity`; $('#clear-activity').hidden = true; document.getElementById('activity-client-info')?.remove(); $('#activity-dialog').showModal(); resetActivityScroll(); await loadActivity(); }
-function activityAttemptDetails(attempt, index) {
+function activityAttemptDetails(attempt, index, reasoningStripped = false) {
   const route = `${attempt.provider}/${attempt.model}`;
   const isCooldown = attempt.failure_class === 'cooldown';
   const isSkipped = attempt.result === 'skipped';
@@ -3009,7 +3008,8 @@ function activityAttemptDetails(attempt, index) {
     clickAttr = ` data-error-key="${registerErrorDetail({ title: `${route} · skipped`, body: parts.join('\n\n') || 'The target was skipped before an upstream request was made.' })}"`;
     hoverAttr = ` title="${h('Skipped — click for details')}"`;
   }
-  return `<div class="activity-attempt ${cls}"${clickAttr}${hoverAttr}><span class="attempt-number">${String(index + 1).padStart(2, '0')}</span><span class="attempt-route"><code title="${h(route)}">${h(route)}</code></span><span class="attempt-status">${status}</span></div>`;
+  const warning = reasoningStripped ? `<button type="button" class="activity-reasoning-warning" aria-label="Reasoning history omitted" data-error-key="${registerErrorDetail({ title: 'Reasoning history omitted', body: 'Some earlier reasoning could not be translated into the provider’s format and was omitted. The conversation text and tool calls were preserved.' })}">!</button>` : '';
+  return `<div class="activity-attempt ${cls}"${clickAttr}${hoverAttr}><span class="attempt-number">${String(index + 1).padStart(2, '0')}</span><span class="attempt-route"><code title="${h(route)}">${h(route)}</code></span><span class="attempt-status">${status}</span>${warning}</div>`;
 }
 
 // Full error text for failed attempts. The complete string lives here keyed by
@@ -3087,7 +3087,7 @@ $('#error-dialog').addEventListener('close', () => {
   $('#error-body').textContent = '';
   $('#retry-error-bodies').onclick = null;
 });
-  function attemptSequence(row) { if (!row.attempts?.length) return ''; return `<div class="attempt-sequence">${row.attempts.map((attempt, index) => activityAttemptDetails({ ...attempt, lazy: { row, want: attempt.result === 'success' ? ['request', 'response'] : index === 0 ? ['request'] : [] } }, index)).join('')}</div>`; }
+  function attemptSequence(row) { if (!row.attempts?.length) return ''; return `<div class="attempt-sequence">${row.attempts.map((attempt, index) => activityAttemptDetails({ ...attempt, lazy: { row, want: attempt.result === 'success' ? ['request', 'response'] : index === 0 ? ['request'] : [] } }, index, row.reasoning_stripped && index === row.attempts.length - 1)).join('')}</div>`; }
  function requestIdentity(row) { const requestedModel = h(row.requested_model); const requestedTitle = h(row.requested_model); if (row.exposed_model && row.exposed_model !== row.requested_model) { return `<code class="model-id activity-requested-model" title="${requestedTitle}">${requestedModel}</code><br><span class="meta-line activity-exposed-model" title="${h(row.exposed_model)}">map &gt; ${h(row.exposed_model)}</span>`; } return `<code class="model-id activity-requested-model" title="${requestedTitle}">${requestedModel}</code>`; }
 function activityRequestID(row) { const id = row.client_request_id || ''; const short = id.length > 8 ? `${id.slice(0, 8)}…` : id; const copyable = id && (window.isSecureContext && navigator.clipboard?.writeText); const attrs = copyable ? ` data-copy-request-id="${h(id)}" role="button" tabindex="0" aria-label="Copy request ID ${h(id)}"` : ''; return `<code class="model-id activity-request-id"${attrs} title="${h(id)}">${h(short)}</code>`; }
 async function copyRequestID(button) { const id = button.dataset.copyRequestId; if (!id) return; if (!(window.isSecureContext && navigator.clipboard?.writeText)) return; try { await navigator.clipboard.writeText(id); const original = button.textContent; button.classList.add('copied'); button.textContent = 'Copied'; setTimeout(() => { button.classList.remove('copied'); button.textContent = original; }, 1200); } catch { const range = document.createRange(); range.selectNodeContents(button); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); button.title = 'Press Ctrl/Cmd+C to copy'; } }

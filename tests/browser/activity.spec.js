@@ -338,9 +338,19 @@ test('activity shows metadata-only reasoning degradation on desktop and mobile',
   }], limit: 20, offset: 0 } }));
   await page.locator('#nav-links').getByRole('link', { name: 'Activity' }).click();
   await page.locator('[data-activity-tab="history"]').click();
-  await expect(page.locator('#global-activity-body .activity-reasoning-warning')).toHaveText('Reasoning history omitted');
+  const desktopWarning = page.locator('#global-activity-body .attempt-success .activity-reasoning-warning');
+  await expect(desktopWarning).toHaveText('!');
+  await desktopWarning.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#error-dialog')).toBeVisible();
+  await expect(page.locator('#error-body')).toContainText('Some earlier reasoning');
+  await page.locator('#close-error').click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.history-card:visible .activity-reasoning-warning')).toHaveText('Reasoning history omitted');
+  const mobileWarning = page.locator('.history-card:visible .attempt-success .activity-reasoning-warning');
+  await expect(mobileWarning).toHaveText('!');
+  await mobileWarning.click();
+  await expect(page.locator('#error-dialog')).toBeVisible();
+  await expect(page.locator('#error-body')).toContainText('Some earlier reasoning');
 });
 
 // Every failure renders as the red error box (model name + status, one-line
