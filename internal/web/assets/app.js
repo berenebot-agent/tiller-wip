@@ -1360,8 +1360,8 @@ function openProviderDrawer(id, push = true) {
   $('#provider-drawer-meta').textContent = `${provider.available_model_count} available · ${provider.model_count - provider.available_model_count} retired · Refreshed ${date(provider.last_refresh_at)}`;
   $('#add-real-model').disabled = !provider.enabled;
   $('#model-search').value = '';
-  $('#show-retired').checked = true;
-  $('#drawer-show-retired').checked = true;
+  $('#show-retired').checked = false;
+  $('#drawer-show-retired').checked = false;
   $('#provider-drawer').hidden = false;
   $('#provider-drawer').classList.add('open');
   $('#provider-drawer').setAttribute('aria-hidden', 'false');
