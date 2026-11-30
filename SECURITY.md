@@ -5,7 +5,7 @@ vulnerability in a public issue, discussion, or pull request.
 
 ## Supported versions
 
-Security fixes are made on `master` and shipped in the next release of the
+Security fixes are made on `main` and shipped in the next release of the
 newest `0.x` minor line (currently `0.1.x`). Older minor lines and prerelease
 (`-alpha`, `-beta`, `-rc`) tags do not receive backported fixes; upgrade to the
 latest release.

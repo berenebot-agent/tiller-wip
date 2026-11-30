@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -266,6 +268,70 @@ func TestAnalyticsFrameIsIsolated(t *testing.T) {
 	}
 	if !strings.Contains(csp, "default-src 'none'") {
 		t.Fatalf("frame default-src must be 'none': %q", csp)
+	}
+	if !strings.Contains(csp, "sandbox allow-scripts") || strings.Contains(csp, "allow-same-origin") {
+		t.Fatalf("frame CSP must sandbox to allow-scripts only: %q", csp)
+	}
+}
+
+func enableFrameAnalytics(t *testing.T, papi *testAPI, scriptURL string) {
+	t.Helper()
+	status, payload, _ := papi.request(http.MethodPut, "/api/platform/settings", map[string]any{
+		"analytics_enabled": true, "analytics_provider": "umami",
+		"analytics_script_url": scriptURL, "analytics_site_id": "site-1",
+	})
+	if status != http.StatusNoContent {
+		t.Fatalf("enable analytics = %d %v", status, payload)
+	}
+}
+
+func frameBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("analytics frame status = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// TestAnalyticsFrameInertForUnstoredSrc proves an attacker-chosen src never
+// reaches a document that can load a script.
+func TestAnalyticsFrameInertForUnstoredSrc(t *testing.T) {
+	t.Parallel()
+	app, _, _ := hostedServerHarness(t, false)
+	papi := hostedPlatformAPI(t, app)
+	enableFrameAnalytics(t, papi, "https://analytics.example.com/script.js")
+
+	resp := rawGet(t, papi, analyticsFramePath+"?src=https://evil.example/x.js")
+	if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
+		t.Fatalf("content type = %q", got)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox allow-scripts") {
+		t.Fatalf("inert frame lost its CSP: %q", csp)
+	}
+	body := frameBody(t, resp)
+	if strings.Contains(strings.ToLower(body), "<script") {
+		t.Fatalf("inert frame contains a script element: %q", body)
+	}
+}
+
+// TestAnalyticsFramePassesStoredSrc proves the console's normal request (the
+// stored script URL) still gets the document that loads the frame script.
+func TestAnalyticsFramePassesStoredSrc(t *testing.T) {
+	t.Parallel()
+	app, _, _ := hostedServerHarness(t, false)
+	papi := hostedPlatformAPI(t, app)
+	const stored = "https://analytics.example.com/script.js"
+	enableFrameAnalytics(t, papi, stored)
+
+	q := url.Values{"src": {stored}, "provider": {"umami"}, "site": {"site-1"}}
+	body := frameBody(t, rawGet(t, papi, analyticsFramePath+"?"+q.Encode()))
+	if !strings.Contains(body, `<script src="/analytics-frame.js">`) {
+		t.Fatalf("stored src did not get the script-bearing frame: %q", body)
 	}
 }
 
