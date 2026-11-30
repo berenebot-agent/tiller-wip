@@ -857,6 +857,15 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 		streamKeepalive.Flush()
 		return true
 	}
+	// failOAuth ends a direct route whose only provider cannot authenticate.
+	failOAuth := func(class string) {
+		message := fixedUpstreamErrorMessage(class)
+		row.httpStatus = http.StatusServiceUnavailable
+		row.errorText, row.errorMessage = &class, &message
+		if !failAfterCommit(class) {
+			inferenceError(w, row.httpStatus, "service_unavailable_error", class, message, incoming == providers.ProtocolMessages)
+		}
+	}
 	for pass := 0; pass < 2 && !success; pass++ {
 		bypass := pass == 1
 		if bypass && (!skippedCooled || !allAttemptedFailed) {
@@ -891,9 +900,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 				nonTranslationFailure = true
 				s.recordSkippedAttempt(row, route, requestAttempt{providerModelID: candidate.ProviderModelID, provider: candidate.Provider.Name, model: candidate.UpstreamModelID, failureClass: class, errorMessage: &message}, i < len(candidates)-1)
 				if !route.Virtual {
-					row.httpStatus = http.StatusServiceUnavailable
-					row.errorText, row.errorMessage = &class, &message
-					inferenceError(w, row.httpStatus, "service_unavailable_error", class, message, incoming == providers.ProtocolMessages)
+					failOAuth(class)
 					return
 				}
 				continue
@@ -1299,13 +1306,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 								}
 							}
 							if !route.Virtual {
-								const code = "provider_oauth_reconnect_required"
-								message := fixedUpstreamErrorMessage(code)
-								row.httpStatus = http.StatusServiceUnavailable
-								row.errorText, row.errorMessage = strPtr(code), &message
-								if !failAfterCommit(code) {
-									inferenceError(w, row.httpStatus, "service_unavailable_error", code, message, incoming == providers.ProtocolMessages)
-								}
+								failOAuth("provider_oauth_reconnect_required")
 								return
 							}
 						}

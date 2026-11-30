@@ -207,6 +207,46 @@ func TestExpiredOAuthRejectsInferenceBeforeUpstream(t *testing.T) {
 	}
 }
 
+// TestFailedEarlyRefreshKeepsServingValidToken covers a token inside the
+// early-refresh window whose token endpoint fails: requests keep using the
+// still-valid token, and a bare 403 does not demand a reconnect.
+func TestFailedEarlyRefreshKeepsServingValidToken(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusInternalServerError, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			api, secret, providerID, cleanup := mockOAuthAndUpstream(t)
+			defer cleanup()
+			// Spend the mock upstream's one-time 401 on a recovered request.
+			if resp, _ := clientCall(t, api.base, secret, "/v1/responses", map[string]any{"model": "codex-mock/gpt-5.6-sol", "input": "hello"}); resp.StatusCode != 200 {
+				t.Fatalf("warm-up request: %d", resp.StatusCode)
+			}
+			var exchanges atomic.Int32
+			failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				exchanges.Add(1)
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(failing.Close)
+			api.server.providers.Registry().SetHTTPClient(&http.Client{Transport: &routingTransport{oauthServer: failing}})
+			record := getOAuthToken(t, api.server.db, providerID)
+			soon := time.Now().Add(2 * time.Minute)
+			record.ExpiresAt = &soon
+			putOAuthToken(t, api.server.db, record)
+
+			resp, _ := clientCall(t, api.base, secret, "/v1/responses", map[string]any{"model": "codex-mock/gpt-5.6-sol", "input": "hello"})
+			if resp.StatusCode != 200 {
+				t.Fatalf("status = %d, want 200 with the still-valid token", resp.StatusCode)
+			}
+			if exchanges.Load() == 0 {
+				t.Fatal("early refresh never reached the token endpoint")
+			}
+			if got := getOAuthToken(t, api.server.db, providerID).AuthState; got != oauth.AuthConnected {
+				t.Fatalf("auth_state = %q, want connected", got)
+			}
+		})
+	}
+}
+
 // TestStaleAuthRecoveryPreservesTokenAfterRestart verifies that a persisted
 // token survives a router restart and the status endpoint reports "connected".
 func TestStaleAuthRecoveryPreservesTokenAfterRestart(t *testing.T) {

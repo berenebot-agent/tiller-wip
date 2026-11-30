@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -25,6 +26,14 @@ type TokenEndpointError struct {
 
 func (e *TokenEndpointError) Error() string { return e.Err.Error() }
 func (e *TokenEndpointError) Unwrap() error { return e.Err }
+
+// conclusiveReconnect reports whether a reconnect error proves the credential
+// dead without a forced retry. A bare 403 from a token endpoint may be a CDN
+// or bot-protection block, so a background refresh does not persist it.
+func conclusiveReconnect(err error) bool {
+	var endpointErr *TokenEndpointError
+	return !errors.As(err, &endpointErr) || endpointErr.InvalidGrant || endpointErr.Status != http.StatusForbidden
+}
 
 func FailureReason(err error) string {
 	switch {
@@ -118,15 +127,20 @@ func (m *Manager) Current(ctx context.Context, accountID, providerID string, ref
 	if record.RefreshToken == "" {
 		return TokenRecord{}, ErrReconnectRequired
 	}
-	return m.refresh(ctx, accountID, providerID, refresh, false, "")
-}
-
-func (m *Manager) ForceRefresh(ctx context.Context, accountID, providerID string, refresh RefreshFunc) (TokenRecord, error) {
-	return m.refresh(ctx, accountID, providerID, refresh, true, "")
+	refreshed, err := m.refresh(ctx, accountID, providerID, refresh, false, "")
+	// The early refresh failed but the stored token has not expired yet: keep
+	// serving it rather than failing requests over a token-endpoint blip. Only
+	// a persisted reconnect state or a replaced connection ends that.
+	if err != nil && refreshed.AuthState != AuthReconnectRequired && !errors.Is(err, errRefreshSuperseded) &&
+		!errors.Is(err, store.ErrOAuthGenerationChanged) && time.Now().Before(*record.ExpiresAt) {
+		return record, nil
+	}
+	return refreshed, err
 }
 
 // RefreshRejected recovers from rejection of a specific access token. An
-// already completed rotation can satisfy a caller holding the old token.
+// already completed rotation can satisfy a caller holding the old token. An
+// empty rejected token always reaches the token endpoint.
 func (m *Manager) RefreshRejected(ctx context.Context, accountID, providerID string, refresh RefreshFunc, rejected string) (TokenRecord, error) {
 	return m.refresh(ctx, accountID, providerID, refresh, true, rejected)
 }
@@ -233,7 +247,7 @@ func (m *Manager) refresh(ctx context.Context, accountID, providerID string, ref
 		if loaded && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			var state AuthState
 			switch {
-			case errors.Is(err, ErrReconnectRequired):
+			case errors.Is(err, ErrReconnectRequired) && (call.forced || call.forcedWaiters > 0 || conclusiveReconnect(err)):
 				state = AuthReconnectRequired
 			case errors.Is(err, ErrAuthUnavailable) && (call.forced || call.forcedWaiters > 0):
 				state = AuthUnavailable

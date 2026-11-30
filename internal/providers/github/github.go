@@ -138,12 +138,15 @@ func Refresh(ctx context.Context, client *http.Client, current oauth.TokenRecord
 	// is available do we ask the user to reconnect.
 	if status == 401 || status == 403 {
 		if current.RefreshToken == "" {
-			return oauth.TokenResponse{}, oauth.ErrReconnectRequired
+			return oauth.TokenResponse{}, &oauth.TokenEndpointError{Status: status, Err: oauth.ErrReconnectRequired}
 		}
 		return refreshGitHubToken(ctx, client, current)
 	}
 	// Any other failure (network blip, 429, 5xx, timeout) is transient.
 	// Do not rotate a perfectly good refresh token for a recoverable error.
+	if status != 0 {
+		err = &oauth.TokenEndpointError{Status: status, Err: err}
+	}
 	return oauth.TokenResponse{}, err
 }
 
@@ -167,10 +170,14 @@ func refreshGitHubToken(ctx context.Context, client *http.Client, current oauth.
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(body, &errResp)
-		if errResp.Error == "invalid_grant" || status == 401 || status == 403 {
-			return oauth.TokenResponse{}, oauth.ErrReconnectRequired
+		if status == 0 {
+			return oauth.TokenResponse{}, err
 		}
-		return oauth.TokenResponse{}, err
+		tokenErr := &oauth.TokenEndpointError{Status: status, InvalidGrant: errResp.Error == "invalid_grant", Err: err}
+		if tokenErr.InvalidGrant || status == 401 || status == 403 {
+			tokenErr.Err = oauth.ErrReconnectRequired
+		}
+		return oauth.TokenResponse{}, tokenErr
 	}
 	if err := json.Unmarshal(body, &githubToken); err != nil {
 		return oauth.TokenResponse{}, errors.New("invalid GitHub refresh response")
