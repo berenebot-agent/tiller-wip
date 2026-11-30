@@ -911,6 +911,7 @@ input.switch:checked{background:var(--blue)}
 .settings-form .btn{min-height:32px}
 .settings-form .setting-row .setting-control .check-label{min-height:24px}
 .settings-form .setting-control .toggle-label{min-height:24px}
+.log-storage-control{flex-wrap:wrap}
 .danger-card{border-color:var(--red-line)}
 .danger-card h2{color:var(--red-dark)}
 

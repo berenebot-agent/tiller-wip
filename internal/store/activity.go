@@ -414,6 +414,70 @@ func (s *Scope) ClearClientActivity(ctx context.Context, clientID string) error 
 	})
 }
 
+// ActivityStorage is for the local console. TotalBytes measures allocated
+// Activity pages in use, including SQLite overhead. The body sizes count
+// stored payload bytes for the current account.
+type ActivityStorage struct {
+	TotalBytes       int64 `json:"total_bytes"`
+	ErrorBodyBytes   int64 `json:"error_body_bytes"`
+	MessageBodyBytes int64 `json:"message_body_bytes"`
+	HasActivity      bool  `json:"has_activity"`
+}
+
+func (s *Scope) ActivityStorage(ctx context.Context) (ActivityStorage, error) {
+	var sizes ActivityStorage
+	err := s.withActivity(ctx, func(q querier) error {
+		return q.QueryRowContext(ctx, `
+			WITH bodies AS (
+				SELECT COUNT(*) AS requests,
+					coalesce(sum(CASE WHEN http_status >= 400 THEN octet_length(request_body) END), 0)
+						+ coalesce(sum(octet_length(error_body)), 0) AS errors,
+					coalesce(sum(CASE WHEN http_status < 400 THEN octet_length(request_body) END), 0)
+						+ coalesce(sum(octet_length(response_body)), 0) AS messages
+				FROM request_logs WHERE account_id=?
+			)
+			SELECT (page_count - freelist_count) * page_size,
+				errors + (SELECT coalesce(sum(octet_length(error_body)), 0) FROM request_attempts WHERE account_id=?),
+				messages, requests > 0
+			FROM bodies, pragma_page_count, pragma_freelist_count, pragma_page_size
+		`, s.accountID, s.accountID).Scan(&sizes.TotalBytes, &sizes.ErrorBodyBytes, &sizes.MessageBodyBytes, &sizes.HasActivity)
+	})
+	return sizes, err
+}
+
+func (s *Scope) ClearActivity(ctx context.Context) error {
+	return s.withActivity(ctx, func(q querier) error {
+		_, err := q.ExecContext(ctx, `DELETE FROM request_logs WHERE account_id=?`, s.accountID)
+		return err
+	})
+}
+
+// ClearActivityErrorBodies removes failed requests and upstream errors. A
+// failed request has a single stored copy even when both settings captured it.
+func (s *Scope) ClearActivityErrorBodies(ctx context.Context) error {
+	return s.runActivityTx(ctx, func(q querier) error {
+		if _, err := q.ExecContext(ctx, `UPDATE request_logs SET error_body=NULL, error_body_truncated=0,
+			request_body=CASE WHEN http_status >= 400 THEN NULL ELSE request_body END,
+			request_body_truncated=CASE WHEN http_status >= 400 THEN 0 ELSE request_body_truncated END
+			WHERE account_id=? AND (error_body IS NOT NULL OR (http_status >= 400 AND request_body IS NOT NULL))`, s.accountID); err != nil {
+			return err
+		}
+		_, err := q.ExecContext(ctx, `UPDATE request_attempts SET error_body=NULL, error_body_truncated=0
+			WHERE account_id=? AND error_body IS NOT NULL`, s.accountID)
+		return err
+	})
+}
+
+func (s *Scope) ClearActivityMessageBodies(ctx context.Context) error {
+	return s.withActivity(ctx, func(q querier) error {
+		_, err := q.ExecContext(ctx, `UPDATE request_logs SET response_body=NULL, response_body_truncated=0,
+			request_body=CASE WHEN http_status < 400 THEN NULL ELSE request_body END,
+			request_body_truncated=CASE WHEN http_status < 400 THEN 0 ELSE request_body_truncated END
+			WHERE account_id=? AND (response_body IS NOT NULL OR (http_status < 400 AND request_body IS NOT NULL))`, s.accountID)
+		return err
+	})
+}
+
 func (s *Scope) ListRequestAttempts(ctx context.Context, requestLogID string) ([]RequestAttemptRow, error) {
 	var out []RequestAttemptRow
 	err := s.withActivity(ctx, func(q querier) error {

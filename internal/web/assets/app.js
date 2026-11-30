@@ -3194,6 +3194,74 @@ filterInput('#global-activity-search', value => { globalActivityFeed.setSearch(v
 
 let authHeaderDirty = false;
 let authHeaderClear = false;
+let activityStorageBusy = false;
+const activityStoragePath = '/api/admin/activity/storage';
+const activityStorageActions = {
+  total: {
+    action: 'Clear all Activity',
+    copy: 'Permanently delete recorded requests, attempts, and captured bodies for all clients. Usage charts based on this history will reset.',
+    done: 'Activity cleared.',
+  },
+  errors: {
+    action: 'Clear detailed error bodies',
+    copy: 'Permanently delete failed request bodies and upstream error bodies, including fallback attempts. Request and attempt history stays available.',
+    done: 'Detailed error bodies cleared.',
+  },
+  messages: {
+    action: 'Clear message bodies',
+    copy: 'Permanently delete non-error request bodies and all client response bodies. Failed request bodies are cleared under Detailed error logging.',
+    done: 'Message bodies cleared.',
+  },
+};
+
+function formatActivityBytes(bytes) {
+  for (const unit of ['B', 'KiB', 'MiB', 'GiB', 'TiB']) {
+    if (bytes < 1024 || unit === 'TiB') {
+      return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
+    }
+    bytes /= 1024;
+  }
+}
+
+async function refreshActivityStorage(category) {
+  if (runtimeMode === 'hosted' || activityStorageBusy) return;
+  activityStorageBusy = true;
+  const buttons = $$('[data-clear-logs]');
+  const errorBox = $('#activity-storage-error');
+  errorBox.textContent = '';
+  buttons.forEach(button => button.disabled = true);
+  try {
+    if (category) {
+      try {
+        await api(`${activityStoragePath}/${category}`, { method: 'DELETE' });
+        flash(activityStorageActions[category].done);
+      } catch (error) {
+        errorBox.textContent = errorMessage(error);
+      }
+    }
+    const sizes = await api(activityStoragePath);
+    const bytes = { total: sizes.total_bytes, errors: sizes.error_body_bytes, messages: sizes.message_body_bytes };
+    buttons.forEach(button => {
+      const kind = button.dataset.clearLogs;
+      $(`[data-log-size="${kind}"]`).textContent = formatActivityBytes(bytes[kind]);
+      button.disabled = kind === 'total' ? !sizes.has_activity : bytes[kind] === 0;
+    });
+  } catch (error) {
+    if (!errorBox.textContent) errorBox.textContent = errorMessage(error);
+    $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
+  } finally {
+    activityStorageBusy = false;
+  }
+}
+
+$$('[data-clear-logs]').forEach(button => button.addEventListener('click', async () => {
+  const category = button.dataset.clearLogs;
+  const { action, copy } = activityStorageActions[category];
+  if (await confirmAction({ title: `${action}?`, copy: `${copy} Logging preferences stay in effect.`, action })) {
+    await refreshActivityStorage(category);
+  }
+}));
+
 async function loadSettings() {
   $('#backup-card').hidden = runtimeMode === 'hosted';
   const token = ++state.loadToken;
@@ -3388,6 +3456,10 @@ function showSettingsTab(tab) {
   // Account and Management API actions save themselves; the shared save bar
   // only applies to the config cards.
   $('.settings-savebar').hidden = tab === 'account' || tab === 'api' || tab === 'data';
+  if (tab === 'logging' && runtimeMode !== 'hosted') {
+    $$('[data-local-log-storage]').forEach(element => element.hidden = false);
+    refreshActivityStorage();
+  }
 }
 // accountTabAvailable reports whether the Settings → Account panel applies:
 // hosted installs always, and local installs only when passkeys are enabled

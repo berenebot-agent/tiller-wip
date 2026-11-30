@@ -235,6 +235,38 @@ test('mobile: Single-key card route summary and Settings entry point', async ({ 
   await expect(page.locator('#form-dialog')).toBeHidden();
 });
 
+test('logging storage confirms a scoped clear and refreshes its readouts', async ({ page }) => {
+  const sizes = { total_bytes: 5242880, error_body_bytes: 1536, message_body_bytes: 4096, has_activity: true };
+  const cleared = [];
+  await page.route('**/api/admin/activity/storage', route => route.fulfill({ json: sizes }));
+  await page.route('**/api/admin/activity/storage/*', async route => {
+    cleared.push([route.request().method(), new URL(route.request().url()).pathname]);
+    sizes.error_body_bytes = 0;
+    await route.fulfill({ status: 204 });
+  });
+  await openAdmin(page);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Logging' }).click();
+  await expect(page.locator('[data-log-size="total"]')).toHaveText('5 MiB');
+  await expect(page.locator('[data-log-size="errors"]')).toHaveText('1.5 KiB');
+  await expect(page.locator('[data-log-size="messages"]')).toHaveText('4 KiB');
+
+  const clearErrors = page.locator('#settings-form').getByRole('button', { name: 'Clear detailed error bodies' });
+  const confirmation = page.locator('#confirm-dialog');
+  await clearErrors.click();
+  await expect(confirmation).toContainText('including fallback attempts');
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirmation).toBeHidden();
+  expect(cleared).toEqual([]);
+
+  await clearErrors.click();
+  await confirmation.getByRole('button', { name: 'Clear detailed error bodies' }).click();
+  await expect(page.locator('[data-log-size="errors"]')).toHaveText('0 B');
+  await expect(clearErrors).toBeDisabled();
+  await expect(page.locator('[data-log-size="messages"]')).toHaveText('4 KiB');
+  expect(cleared).toEqual([['DELETE', '/api/admin/activity/storage/errors']]);
+});
+
 test('switch-activation waits for a completed mouse click and accepts keyboard activation', async ({ page }) => {
   await openAdmin(page);
   await page.getByRole('link', { name: 'Settings' }).click();

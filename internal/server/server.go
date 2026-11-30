@@ -750,6 +750,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/admin/session", s.login)
 		mux.Handle("GET /api/admin/session", s.requireAdmin(http.HandlerFunc(s.sessionStatus)))
 		mux.Handle("DELETE /api/admin/session", s.requireAdmin(http.HandlerFunc(s.logout)))
+		mux.Handle("GET /api/admin/activity/storage", s.requireAdmin(http.HandlerFunc(s.getActivityStorage)))
+		mux.Handle("DELETE /api/admin/activity/storage/{category}", s.requireAdmin(http.HandlerFunc(s.clearActivityStorage)))
 		// First-run bootstrap: the route exists only while the instance has no
 		// credential at all. Once configured it 404s, so it can never act as a
 		// backdoor. It owns its own same-origin/rate-limit/one-shot write.
