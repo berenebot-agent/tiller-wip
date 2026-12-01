@@ -1031,8 +1031,6 @@ input.switch:checked{background:var(--blue)}
 
 @media(max-width:720px){
   .provider-catalogue-head .dashboard-header .header-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .live-activity-top strong{max-width:100%}
-  .live-activity-top .live-request-mobile-route{flex-basis:100%}
 }
 
 /* Tablet: keep the 24h window and drop 1h / 7d so the route and actions stay
