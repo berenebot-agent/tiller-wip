@@ -7,7 +7,7 @@ const { openAdmin } = require('./helpers');
 
 const undecided = {
   state: 'undecided', renewal: false, unsaved: false, held: false, do_not_track: false, available: true,
-  reporting: false, show_banner: true, collector: 'https://quollcall.hgolabs.com', operator: 'HGO Labs',
+  reporting: false, show_banner: true, collector: 'https://telemetry.hgolabs.com', operator: 'HGO Labs',
   interval_hours: 24, environment: 'self-hosted', platform: 'linux/amd64', version: 'dev', policy_version: 1,
 };
 
@@ -56,7 +56,7 @@ test('Privacy & Telemetry settings disclose the catalogue and a local preview', 
   await expect(panel).toBeVisible();
   await expect(page.locator('.settings-savebar')).toBeHidden();
   await expect(panel.locator('[data-telemetry-status]')).toBeVisible();
-  await expect(panel).toContainText('https://quollcall.hgolabs.com');
+  await expect(panel).toContainText('https://telemetry.hgolabs.com');
   await expect(panel).toContainText('HGO Labs');
   await expect(panel).toContainText('Every 24 hours');
   await expect(panel).toContainText('DO_NOT_TRACK is set');

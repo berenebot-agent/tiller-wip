@@ -32,7 +32,7 @@ const (
 	// Product is the QuollCall product slug for Tiller Router.
 	Product = "tiller-router"
 	// CollectorURL is configured explicitly rather than relying on an SDK default.
-	CollectorURL = "https://quollcall.hgolabs.com"
+	CollectorURL = "https://telemetry.hgolabs.com"
 	// Operator runs the collector.
 	Operator = "HGO Labs"
 	// PolicyVersion is the consent policy the documented payload belongs to.
