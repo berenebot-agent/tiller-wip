@@ -779,3 +779,50 @@ func TestEnableSaveFailureChangesNothing(t *testing.T) {
 	c.quiet(t, 300*time.Millisecond)
 	noIdentity(t, f.dir)
 }
+
+// Install-count mode reports only the common fields: no metrics and no errors.
+// Consent files written before levels existed keep meaning the full level.
+func TestInstallCountLevelSendsNoMetrics(t *testing.T) {
+	c := newCollector(t)
+	f := newFixture(t, c)
+	f.ctr.RecordRequest(telemetry.Request{Succeeded: true, ProviderAttempts: 1})
+	f.ctr.RecordError(telemetry.ErrorProviderRateLimited)
+	m := f.manager(t)
+	must(t, m.SetLevel(telemetry.LevelCount))
+	if st := m.Status(); st.Level != telemetry.LevelCount || !st.Reporting {
+		t.Fatalf("status = %+v", st)
+	}
+	got := c.waitFor(t, protocol.TelemetryPath, 1)[0]
+	for _, k := range []string{"metrics", "errors"} {
+		if v, ok := got.Data[k]; ok && string(v) != "null" && string(v) != "{}" {
+			t.Errorf("install-count report carries %s = %s", k, v)
+		}
+	}
+	var level int
+	_ = json.Unmarshal(got.Data["consent_level"], &level)
+	if level != telemetry.LevelCount {
+		t.Fatalf("consent_level = %d", level)
+	}
+	if p, ok := m.Preview(); !ok || len(p.Metrics) != 0 || len(p.Errors) != 0 {
+		t.Fatalf("preview = %+v", p)
+	}
+	m.Stop()
+
+	// The level survives a restart.
+	m2 := f.manager(t)
+	if st := m2.Status(); st.Level != telemetry.LevelCount {
+		t.Fatalf("level after restart = %d", st.Level)
+	}
+	m2.Stop()
+
+	// A pre-level consent file means usage metadata.
+	old := fixture{dir: t.TempDir(), version: "1.0.0", url: c.srv.URL, ctr: new(telemetry.Counters)}
+	must(t, os.WriteFile(filepath.Join(old.dir, "telemetry-consent.json"), []byte(`{"state":"enabled","policy_version":1,"decided_at":"2026-01-01T00:00:00Z"}`), 0o600))
+	m3 := old.manager(t)
+	if st := m3.Status(); st.Level != telemetry.LevelMetadata || st.State != telemetry.Enabled {
+		t.Fatalf("legacy consent status = %+v", st)
+	}
+	if err := m3.SetLevel(7); err == nil {
+		t.Fatal("unknown level accepted")
+	}
+}

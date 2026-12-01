@@ -11,19 +11,22 @@ const undecided = {
   interval_hours: 24, environment: 'self-hosted', platform: 'linux/amd64', version: 'dev', policy_version: 1,
 };
 
-test('consent banner offers equal choices and can be dismissed for the session', async ({ page }) => {
+test('consent banner offers two sharing buttons, a disable link and can be dismissed for the session', async ({ page }) => {
   await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: undecided } }));
   await openAdmin(page);
   const banner = page.locator('[data-telemetry-banner="local"]');
   await expect(banner).toBeVisible();
   await expect(banner.getByRole('heading', { name: 'Help improve Tiller Router' })).toBeVisible();
   await expect(banner).toContainText('never include prompts, completions, API keys, request contents or personal account information');
-  const enable = banner.getByRole('button', { name: 'Enable telemetry' });
-  const decline = banner.getByRole('button', { name: 'Keep disabled' });
-  await expect(enable).toBeVisible();
+  const count = banner.getByRole('button', { name: 'Count my install' });
+  const metadata = banner.getByRole('button', { name: 'Share usage metadata' });
+  const decline = banner.getByRole('button', { name: 'Keep Data Sharing Disabled' });
+  await expect(count).toBeVisible();
+  await expect(metadata).toBeVisible();
   await expect(decline).toBeVisible();
-  // Equal prominence: the same button style for both choices.
-  expect(await enable.getAttribute('class')).toBe(await decline.getAttribute('class'));
+  // The two sharing choices have equal prominence; declining is a text link.
+  expect(await count.getAttribute('class')).toBe(await metadata.getAttribute('class'));
+  expect(await decline.getAttribute('class')).toContain('btn-link');
   await expect(banner.getByRole('link', { name: 'View collected data' })).toBeVisible();
 
   await banner.getByRole('button', { name: 'Dismiss for now' }).click();
@@ -33,7 +36,7 @@ test('consent banner offers equal choices and can be dismissed for the session',
   await expect(banner).toBeHidden();
 });
 
-test('Keep disabled records the decision on the server and hides the banner', async ({ page }) => {
+test('Keep Data Sharing Disabled records the decision on the server and hides the banner', async ({ page }) => {
   let shown = true;
   await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: { ...undecided, show_banner: shown } } }));
   await openAdmin(page);
@@ -41,7 +44,7 @@ test('Keep disabled records the decision on the server and hides the banner', as
   await expect(banner).toBeVisible();
   const consent = page.waitForResponse(r => r.url().endsWith('/api/admin/telemetry/consent') && r.request().method() === 'POST');
   shown = false;
-  await banner.getByRole('button', { name: 'Keep disabled' }).click();
+  await banner.getByRole('button', { name: 'Keep Data Sharing Disabled' }).click();
   const response = await consent;
   expect(response.status()).toBe(200);
   expect((await response.json()).status.state).toBe('disabled');
@@ -68,7 +71,7 @@ test('Privacy & Telemetry settings disclose the catalogue and a local preview', 
   await expect(preview).toContainText('"consent_level": 1');
   await expect(preview).toContainText('"session_id": "00000000000000000000000000000000"');
   await expect(preview).toContainText('"requests_total"');
-  await expect(panel.getByRole('button', { name: 'Enable telemetry' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Count my install' })).toBeVisible();
   await expect(panel.getByRole('link', { name: 'QuollCall privacy and retention' })).toBeVisible();
 });
 

@@ -19,7 +19,8 @@ installation is in one of three states:
 | State | Behaviour |
 | --- | --- |
 | Undecided (new install, or an upgrade from a version without telemetry) | Nothing is sent. A banner offers the choice to the administrator. |
-| Enabled | Reports are sent as described below. |
+| Enabled: usage metadata (level 1) | Reports are sent as described below. |
+| Enabled: install count only (level 2) | Only the common fields and the envelope are sent: no `metrics` and no `errors`. |
 | Disabled | Nothing is sent automatically. The banner does not return. |
 
 Who decides:
@@ -35,8 +36,9 @@ Who decides:
   `/api/platform/telemetry` requires the platform session).
 - Management API tokens cannot read or change telemetry: the endpoints accept
   the administrator's browser session (with its CSRF token) only.
-- The banner offers **Enable telemetry** and **Keep disabled** as equal
-  choices, a **View collected data** link and **Dismiss for now**. Dismissing
+- The banner offers two buttons, **Count my install** and **Share usage
+  metadata**; **Keep Data Sharing Disabled** is a text link. It also has a
+  **View collected data** link and **Dismiss for now**. Dismissing
   records nothing and leaves telemetry off; the banner is hidden for that
   browser session only.
 - The decision is stored in `<TILLER_DATA_DIR>/telemetry-consent.json`, not in
@@ -103,7 +105,7 @@ zeros.
 
 | Field | Meaning |
 | --- | --- |
-| `consent_level`, `consent_version` | `1` and the consent policy version (currently `1`) |
+| `consent_level`, `consent_version` | `1` (usage metadata) or `2` (install count only), and the consent policy version (currently `1`) |
 | `session_id` | Random identifier for this server process. It changes on every restart. |
 | `environment` | `self-hosted` or `hosted`, from `TILLER_MODE` |
 | `deployment` | Deployment method when known: the Docker image sets `docker` |

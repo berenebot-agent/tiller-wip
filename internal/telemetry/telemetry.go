@@ -39,8 +39,14 @@ const (
 	// Raise it whenever the automatic payload materially expands: stored
 	// consent for an older policy then stops reporting and asks again.
 	PolicyVersion = 1
-	// ConsentLevel is the single "enabled" level.
-	ConsentLevel = 1
+	// ConsentLevel is the full "usage metadata" level (the original level).
+	ConsentLevel = LevelMetadata
+	// LevelMetadata reports the install identity plus the documented
+	// application metrics and error counters.
+	LevelMetadata = 1
+	// LevelCount reports only that an installation exists: no metrics and no
+	// error counters. It is narrower than LevelMetadata, so it needs no policy bump.
+	LevelCount = 2
 	// DefaultInterval is the automatic reporting interval.
 	DefaultInterval = 24 * time.Hour
 	// DefaultRetryInterval is how often an unsaved withdrawal is saved again.
@@ -127,6 +133,7 @@ type Manager struct {
 
 type storedConsent struct {
 	State         State     `json:"state"`
+	Level         int       `json:"level,omitempty"` // 0 on files written before levels: LevelMetadata
 	PolicyVersion int       `json:"policy_version"`
 	DecidedAt     time.Time `json:"decided_at"`
 }
@@ -224,7 +231,7 @@ func New(opts Options) *Manager {
 		return m
 	}
 	client.SetMetricsProvider(m.metrics)
-	client.SetErrorsProvider(m.opts.Counters.errorCounts)
+	client.SetErrorsProvider(m.errorCounts)
 	m.client = client
 	m.apply()
 	return m
@@ -320,17 +327,26 @@ func (m *Manager) removeConsent() error {
 }
 
 // apply pushes the effective state to the SDK: undecided, disabled and held
-// are level 0, enabled is level 1 under the current policy. Callers other
-// than New hold opMu.
+// are level 0, enabled is the chosen level under the current policy. Callers
+// other than New hold opMu.
 func (m *Manager) apply() {
 	m.mu.Lock()
 	on := m.effectiveLocked() == Enabled && !m.held
+	level := m.levelLocked()
 	m.mu.Unlock()
 	if on {
-		m.setConsent(ConsentLevel)
+		m.setConsent(level)
 	} else {
 		m.setConsent(0)
 	}
+}
+
+// levelLocked is the enabled reporting level of the stored decision.
+func (m *Manager) levelLocked() int {
+	if m.stored.Level == LevelCount {
+		return LevelCount
+	}
+	return LevelMetadata
 }
 
 func (m *Manager) setConsent(level int) {
@@ -403,14 +419,28 @@ var ErrUnavailable = errors.New("telemetry is unavailable on this installation")
 // removed if possible (a missing file reads as undecided) and the write is
 // retried until it succeeds. The error then wraps ErrWithdrawalUnsaved.
 func (m *Manager) SetEnabled(enabled bool) error {
+	if enabled {
+		return m.SetLevel(LevelMetadata)
+	}
+	return m.SetLevel(0)
+}
+
+// SetLevel records the administrator's decision: 0 disables, LevelCount sends
+// only the install identity, LevelMetadata adds the documented metrics. See
+// SetEnabled for the withdrawal guarantees, which apply to every move to 0.
+func (m *Manager) SetLevel(level int) error {
 	if m == nil || m.client == nil {
 		return ErrUnavailable
 	}
+	if level != 0 && level != LevelMetadata && level != LevelCount {
+		return fmt.Errorf("unknown telemetry level %d", level)
+	}
+	enabled := level != 0
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	c := storedConsent{State: Disabled, DecidedAt: time.Now().UTC()}
 	if enabled {
-		c = storedConsent{State: Enabled, PolicyVersion: m.opts.PolicyVersion, DecidedAt: c.DecidedAt}
+		c = storedConsent{State: Enabled, Level: level, PolicyVersion: m.opts.PolicyVersion, DecidedAt: c.DecidedAt}
 	}
 	if !enabled {
 		// Withdraw before the write so a failed write still stops reporting.
@@ -499,6 +529,7 @@ func DoNotTrack() bool {
 type Status struct {
 	State         State         `json:"state"`
 	Renewal       bool          `json:"renewal"` // consent was given under an older policy
+	Level         int           `json:"level"`   // LevelMetadata or LevelCount while State is Enabled, else 0
 	Unsaved       bool          `json:"unsaved"` // telemetry is off, but the withdrawal is not saved yet
 	Held          bool          `json:"held"`    // enabled, but held off: the consent file is not writable
 	DoNotTrack    bool          `json:"do_not_track"`
@@ -532,6 +563,9 @@ func (m *Manager) Status() Status {
 	defer m.mu.Unlock()
 	st.State = m.effectiveLocked()
 	st.Renewal = m.stored.State == Enabled && m.stored.PolicyVersion != m.opts.PolicyVersion
+	if st.State == Enabled {
+		st.Level = m.levelLocked()
+	}
 	st.Unsaved = m.unsaved
 	st.Held = m.held
 	st.Available = m.client != nil
@@ -563,6 +597,12 @@ func (m *Manager) ShowBanner() bool {
 // metrics is the SDK metrics provider: point-in-time gauges (bounded query,
 // omitted on failure) and this process's cumulative counters.
 func (m *Manager) metrics() map[string]any {
+	m.mu.Lock()
+	count := m.levelLocked() == LevelCount
+	m.mu.Unlock()
+	if count {
+		return nil
+	}
 	out := m.opts.Counters.metrics()
 	if m.opts.Gauges != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -582,7 +622,24 @@ func (m *Manager) Preview() (protocol.Telemetry, bool) {
 	if m == nil || m.client == nil {
 		return protocol.Telemetry{}, false
 	}
-	return m.client.PreviewTelemetry(ConsentLevel, m.opts.PolicyVersion, m.metrics(), m.opts.Counters.errorCounts()), true
+	m.mu.Lock()
+	level := m.levelLocked()
+	m.mu.Unlock()
+	if level == LevelCount {
+		return m.client.PreviewTelemetry(LevelCount, m.opts.PolicyVersion, nil, nil), true
+	}
+	return m.client.PreviewTelemetry(LevelMetadata, m.opts.PolicyVersion, m.metrics(), m.opts.Counters.errorCounts()), true
+}
+
+// errorCounts is the SDK errors provider: none at LevelCount.
+func (m *Manager) errorCounts() map[string]uint64 {
+	m.mu.Lock()
+	count := m.levelLocked() == LevelCount
+	m.mu.Unlock()
+	if count {
+		return nil
+	}
+	return m.opts.Counters.errorCounts()
 }
 
 // Feedback is the SDK's feedback payload.

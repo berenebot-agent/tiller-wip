@@ -15,6 +15,10 @@ a stable `1.0`.
   provider-attempt counters and fixed error categories, never prompts, bodies,
   keys, model names or tenant data. The page lists every field and previews the
   next report. `DO_NOT_TRACK=1` forces it off. See `docs/TELEMETRY.md`.
+- Two telemetry consent modes: **Count my install** (a random install ID, app
+  version and basic platform details; no metrics or error counts) or **Share
+  usage metadata** (the full set), with **Keep Data Sharing Disabled** as a text
+  link in the banner.
 - The Feedback page gains a Send feedback form (general, feature request, bug)
   relayed by the server; it works with telemetry off and never enables it.
   Email and GitHub options remain.

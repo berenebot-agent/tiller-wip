@@ -3730,7 +3730,7 @@ async function refreshTelemetryBanner(scope) {
   catch { banner.hidden = true; }
 }
 function telemetryStatusLabel(st) {
-  if (st.reporting) return ['Enabled', 'badge-good'];
+  if (st.reporting) return [st.level === 2 ? 'Install count only' : 'Usage metadata', 'badge-good'];
   if (st.state === 'enabled') return ['Enabled, not reporting', 'badge-warn'];
   if (st.unsaved) return ['Disabled — not saved yet', 'badge-warn'];
   if (st.state === 'disabled') return ['Disabled', 'badge-neutral'];
@@ -3746,7 +3746,7 @@ function renderTelemetryPanel(scope, view) {
   const warnings = [
     !st.available ? warn(`Telemetry is unavailable on this installation${st.unavailable ? `: ${h(st.unavailable)}` : ''}. Nothing is sent automatically and feedback submission is off. The rest of Tiller Router is unaffected.`) : '',
     st.unsaved ? warn('<b>Your choice to disable telemetry has not been saved.</b> Reporting stopped immediately and nothing more is being sent. Tiller Router removed the stored consent where it could and retries saving the choice every minute and at shutdown. Make the data directory writable. If the server restarts before the choice is saved, check this page and disable telemetry again.') : '',
-    st.held ? warn('<b>Reporting is held off.</b> Telemetry was enabled, but the consent file in the data directory could not be updated when the server started, so a later choice to disable it could not be saved either. Nothing is sent. Make the data directory writable, then choose Enable telemetry again.') : '',
+    st.held ? warn('<b>Reporting is held off.</b> Telemetry was enabled, but the consent file in the data directory could not be updated when the server started, so a later choice to disable it could not be saved either. Nothing is sent. Make the data directory writable, then choose a sharing option again.') : '',
     st.renewal ? warn('The data collected has changed since telemetry was enabled, so reporting has stopped until you review the payload below and enable it again.') : '',
     st.do_not_track ? warn('<b>DO_NOT_TRACK is set</b> in this server\'s environment. Automatic reporting is off regardless of the choice below. Remove the variable and restart to let the choice take effect. Explicit feedback still works.') : '',
   ].join('');
@@ -3756,7 +3756,7 @@ function renderTelemetryPanel(scope, view) {
   $(TELEMETRY_SCOPES[scope].panel).innerHTML = `
     <article class="system-card telemetry-card" data-telemetry-scope="${scope}">
       <h2>Privacy &amp; Telemetry</h2>
-      <p>Tiller Router is free and open source. You can help improve it by voluntarily sharing limited technical statistics about ${hosted ? 'this hosted platform' : 'this installation'}, feature usage and reliability. Telemetry is pseudonymous installation telemetry: it is optional and off until ${hosted ? 'the platform administrator' : 'the administrator'} turns it on. Automatic reports never include prompts, completions, system instructions, request or response bodies, tool calls, API keys, provider credentials or URLs, model names, client or tenant identifiers, email addresses, logs or billing records.</p>
+      <p>Tiller Router is free and open source. You can help improve it by voluntarily sharing limited technical statistics about ${hosted ? 'this hosted platform' : 'this installation'}, feature usage and reliability. Telemetry is pseudonymous installation telemetry: it is optional and off until ${hosted ? 'the platform administrator' : 'the administrator'} turns it on, and you can share just an install count or add usage metadata. Automatic reports never include prompts, completions, system instructions, request or response bodies, tool calls, API keys, provider credentials or URLs, model names, client or tenant identifiers, email addresses, logs or billing records.</p>
       ${warnings}
       <dl class="telemetry-facts">
         <dt>Status</dt><dd><span class="badge ${badge}" data-telemetry-status>${h(label)}</span></dd>
@@ -3769,7 +3769,8 @@ function renderTelemetryPanel(scope, view) {
       </dl>
       <p class="form-error" data-telemetry-action-error role="alert"></p>
       <div class="setting-actions telemetry-actions">
-        <button class="btn btn-primary" type="button" data-telemetry-consent="enable"${enabled || !st.available ? ' disabled' : ''}>Enable telemetry</button>
+        <button class="btn btn-primary" type="button" data-telemetry-consent="count"${(enabled && st.level === 2) || !st.available ? ' disabled' : ''}>Count my install</button>
+        <button class="btn btn-primary" type="button" data-telemetry-consent="metadata"${(enabled && st.level !== 2) || !st.available ? ' disabled' : ''}>Share usage metadata</button>
         <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
       </div>
     </article>
@@ -3805,7 +3806,7 @@ async function setTelemetryConsent(scope, consent, source) {
   try {
     const view = await api(`${TELEMETRY_SCOPES[scope].api}/consent`, { method: 'POST', body: JSON.stringify({ consent }) });
     renderTelemetryBanner(scope, view.status);
-    (scope === 'platform' ? platformFlash : flash)(consent === 'enable' ? 'Telemetry enabled. Thank you!' : 'Telemetry disabled.');
+    (scope === 'platform' ? platformFlash : flash)(consent === 'disable' ? 'Telemetry disabled.' : 'Telemetry enabled. Thank you!');
   } catch (error) {
     if (error.data?.status) renderTelemetryBanner(scope, error.data.status);
     if (errorEl) errorEl.textContent = errorMessage(error, 'The telemetry choice could not be saved.');

@@ -257,6 +257,10 @@ func TestLocalTelemetryEndpointsRequireAdminSession(t *testing.T) {
 	if collector.count("/v1/telemetry") != 1 {
 		t.Fatalf("telemetry reports after enable = %d", collector.count("/v1/telemetry"))
 	}
+	status, payload, _ = api.request("POST", "/api/admin/telemetry/consent", map[string]any{"consent": "count"})
+	if status != 200 || payload["status"].(map[string]any)["level"] != float64(2) {
+		t.Fatalf("count = %d %v", status, payload)
+	}
 }
 
 // Without an injected manager the endpoints answer, but report telemetry as

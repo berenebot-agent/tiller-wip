@@ -135,17 +135,19 @@ func (s *Server) telemetryConsent(w http.ResponseWriter, r *http.Request) {
 		respondDecodeError(w, err)
 		return
 	}
-	var enable bool
+	var level int
+	state := "disabled"
 	switch input.Consent {
-	case "enable":
-		enable = true
+	case "enable", "metadata":
+		level, state = telemetry.LevelMetadata, "enabled"
+	case "count":
+		level, state = telemetry.LevelCount, "enabled_count_only"
 	case "disable":
 	default:
-		adminError(w, http.StatusBadRequest, "invalid_consent", "Choose enable or disable.")
+		adminError(w, http.StatusBadRequest, "invalid_consent", "Choose count, metadata or disable.")
 		return
 	}
-	err := s.telemetry.SetEnabled(enable)
-	state := map[bool]string{true: "enabled", false: "disabled"}[enable]
+	err := s.telemetry.SetLevel(level)
 	switch {
 	case errors.Is(err, telemetry.ErrUnavailable):
 		adminError(w, http.StatusServiceUnavailable, "telemetry_unavailable", "Telemetry is unavailable on this installation.")
