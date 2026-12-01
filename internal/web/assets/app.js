@@ -3775,26 +3775,36 @@ function renderTelemetryPanel(scope, view) {
   $(TELEMETRY_SCOPES[scope].panel).innerHTML = `
     <article class="system-card telemetry-card" data-telemetry-scope="${scope}">
       <h2>Privacy &amp; Telemetry</h2>
-      <p>Tiller Router is free and open source. You can help improve it by voluntarily sharing limited technical statistics about ${hosted ? 'this hosted platform' : 'this installation'}, feature usage and reliability. Telemetry is pseudonymous installation telemetry: it is optional and off until ${hosted ? 'the platform administrator' : 'the administrator'} turns it on, and you can share just an install count or add usage metadata. Automatic reports never include prompts, completions, system instructions, request or response bodies, tool calls, API keys, provider credentials or URLs, model names, client or tenant identifiers, email addresses, logs or billing records.</p>
+      <p>Help improve Tiller Router by sharing optional, pseudonymous technical data about ${hosted ? 'this platform' : 'this installation'}. Telemetry is off until you enable it.</p>
+      <p><b>Count my install</b> shares basic technical details. <b>Share usage metadata</b> also includes feature and error counts.</p>
+      <p>Reports never include prompts, responses, credentials, model names, personal account information, logs or billing records. The collector can see the server's IP address and link reports from this installation.</p>
       ${warnings}
-      <dl class="telemetry-facts">
-        <dt>Status</dt><dd><span class="badge ${badge}" data-telemetry-status>${h(label)}</span></dd>
-        <dt>Destination</dt><dd><code>${h(st.collector)}</code> (QuollCall, operated by ${h(st.operator)})</dd>
-        <dt>Frequency</dt><dd>${h(telemetryInterval(st.interval_hours))}. The first report is sent when telemetry is enabled, and one more each time the application version changes.</dd>
-        <dt>Application version</dt><dd><code>${h(st.version || '—')}</code></dd>
-        <dt>Environment</dt><dd><code>${h(st.environment)}</code>${st.deployment ? ` · deployment <code>${h(st.deployment)}</code>` : ''} · platform <code>${h(st.platform)}</code></dd>
-        <dt>DO_NOT_TRACK</dt><dd>${st.do_not_track ? 'Set — automatic reporting is forced off' : 'Not set'}</dd>
-        <dt>Consent policy</dt><dd>Version ${h(st.policy_version)}</dd>
-      </dl>
+      <p class="telemetry-status">Status <span class="badge ${badge}" data-telemetry-status>${h(label)}</span></p>
       <p class="form-error" data-telemetry-action-error role="alert"></p>
       <div class="setting-actions telemetry-actions">
         <button class="btn btn-primary" type="button" data-telemetry-consent="count"${(enabled && st.level === 1) || !st.available ? ' disabled' : ''}>Count my install</button>
         <button class="btn btn-primary" type="button" data-telemetry-consent="metadata"${(enabled && st.level !== 1) || !st.available ? ' disabled' : ''}>Share usage metadata</button>
         <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
       </div>
+      <details class="telemetry-details">
+        <summary>Reporting details</summary>
+        <dl class="telemetry-facts">
+        <dt>Destination</dt><dd><code>${h(st.collector)}</code> (QuollCall, operated by ${h(st.operator)})</dd>
+        <dt>Frequency</dt><dd>${h(telemetryInterval(st.interval_hours))}. The first report is sent when telemetry is enabled, and one more each time the application version changes.</dd>
+        <dt>Application version</dt><dd><code>${h(st.version || '—')}</code></dd>
+        <dt>Environment</dt><dd><code>${h(st.environment)}</code>${st.deployment ? ` · deployment <code>${h(st.deployment)}</code>` : ''} · platform <code>${h(st.platform)}</code></dd>
+        <dt>DO_NOT_TRACK</dt><dd>${st.do_not_track ? 'Set — automatic reporting is forced off' : 'Not set'}</dd>
+        <dt>Consent policy</dt><dd>Version ${h(st.policy_version)}</dd>
+        </dl>
+      </details>
     </article>
     <article class="system-card telemetry-card">
       <h2>What is sent</h2>
+      <p>Review the data, report preview and privacy policies before choosing what to share.</p>
+      <details class="telemetry-details">
+      <summary>Report contents and metrics</summary>
+      <h3>Excluded from reports</h3>
+      <p>Prompts, completions, system instructions, request or response bodies, tool calls, API keys, provider credentials or URLs, model names, client or tenant identifiers, email addresses, logs and billing records are never included.</p>
       <h3>With every report</h3>
       <p>The consent level and policy version, a random session identifier that changes every time the server starts, the environment (<code>self-hosted</code> or <code>hosted</code>), the deployment method when known, the operating system and CPU architecture, process uptime in seconds, and the application metrics below.</p>
       <h3>Envelope, added only at transmission</h3>
@@ -3802,11 +3812,16 @@ function renderTelemetryPanel(scope, view) {
       <h3>Application metrics</h3>
       <p>All values are ${hosted ? 'totals across every account on this platform; nothing is broken down per account, user, client, provider or model' : 'installation-wide totals; nothing is broken down per client, provider or model'}. Gauges are counts read from configuration at report time. Process counters start at zero when the server starts, are kept in memory only and reset on restart. They count from server start whatever the telemetry choice, so the first report after enabling can include activity from before you enabled it; nothing is sent before that. Error counters carry a fixed category, never an error message.</p>
       <div class="activity-table-shell"><table class="form-table telemetry-catalog"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>${catalog}</tbody></table></div>
-      <h3>Preview of the next report</h3>
+      </details>
+      <details class="telemetry-details">
+      <summary>Preview of the next report</summary>
       ${preview ? `<p>Exactly the <code>data</code> object that would be sent now. Building it does not contact the collector, create an identity or compute a proof of work. The session identifier is shown as zeros, and the envelope fields above are added only at transmission.</p><pre class="telemetry-preview" data-telemetry-preview>${h(preview)}</pre>` : '<p>No preview is available.</p>'}
-      <h3>Withdrawing consent</h3>
+      </details>
+      <details class="telemetry-details">
+      <summary>Withdrawing consent and privacy policies</summary>
       <p>Disabling telemetry takes effect immediately: it is saved, any report in progress is cancelled where possible, and no further automatic reports are sent. A report the collector already received cannot be recalled; submitted data expires under the collector's retention policy. Feedback sent through the Feedback form is separate and works whether telemetry is on or off.</p>
       <p><a href="${h(st.privacy_url)}" target="_blank" rel="noopener noreferrer">Tiller Router telemetry and privacy</a> · <a href="${h(st.retention_url)}" target="_blank" rel="noopener noreferrer">QuollCall privacy and retention</a></p>
+      </details>
     </article>`;
 }
 async function loadTelemetry(scope) {

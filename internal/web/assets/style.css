@@ -1073,6 +1073,11 @@ input.switch:checked{background:var(--blue)}
 .telemetry-card>p{max-width:90ch}
 .system-card dl.telemetry-facts{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:8px 18px;margin:12px 0;font-size:var(--fs-sm)}
 .system-card dl.telemetry-facts dd{font-family:var(--sans);font-weight:400;overflow-wrap:anywhere}
+.telemetry-status{display:flex;align-items:center;gap:12px;margin:16px 0 8px;color:var(--text-2)}
+.telemetry-details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.telemetry-details summary{cursor:pointer;color:var(--blue);font-weight:600}
+.telemetry-details summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.telemetry-details p{max-width:90ch}
 .telemetry-warning{margin:10px 0}
 .telemetry-actions{margin-top:4px}
 .telemetry-catalog td{vertical-align:top}
