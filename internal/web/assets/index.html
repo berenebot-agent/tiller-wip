@@ -166,11 +166,11 @@
         <p>We are actively building Tiller Router and we would love to hear from you. Bug reports, feature ideas, rough edges, or anything else — your feedback shapes what comes next.</p>
         <form id="feedback-form" class="stack-form feedback-form" autocomplete="off" hidden>
           <h2>Send feedback</h2>
-          <label>Category <select name="type" required><option value="general">General feedback</option><option value="feature_request">Feature request</option><option value="bug">Bug report</option></select></label>
-          <label>Subject <span class="meta-line">(optional)</span><input name="subject" type="text" maxlength="200" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
-          <label>Message <textarea name="message" rows="7" maxlength="5000" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></textarea><span class="meta-line" id="feedback-message-count">0 / 5,000</span></label>
-          <label>Reply email <span class="meta-line">(optional — only if you would like a reply)</span><input name="reply_email" type="email" maxlength="254" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
-          <label class="check-label"><input type="checkbox" name="include_context" value="1"> Include basic technical context: <span id="feedback-context-preview"></span></label>
+          <label>Category <select name="feedback_type" required><option value="general">General feedback</option><option value="feature_request">Feature request</option><option value="bug">Bug report</option></select></label>
+          <label>Subject <span class="meta-line">(optional)</span><input name="feedback_subject" type="text" maxlength="200" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+          <label>Message <textarea name="feedback_message" rows="7" maxlength="5000" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></textarea><span class="meta-line" id="feedback-message-count">0 / 5,000</span></label>
+          <label>Reply email <span class="meta-line">(optional — only if you would like a reply)</span><input name="feedback_reply_email" type="email" maxlength="254" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+          <label class="check-label"><input type="checkbox" name="feedback_include_context" value="1"> Include basic technical context: <span id="feedback-context-preview"></span></label>
           <p class="meta-line" id="feedback-disclosure">Your feedback is sent by this Tiller Router server to QuollCall, the feedback service operated by HGO Labs. It includes the application version and this installation's persistent pseudonymous identifier. It does not include usage statistics, logs or configuration, and it does not turn on telemetry.</p>
           <p class="form-error" id="feedback-error" role="alert"></p>
           <p class="meta-line feedback-status" id="feedback-status" role="status" aria-live="polite"></p>

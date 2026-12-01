@@ -77,24 +77,24 @@ test('feedback form keeps the message on failure and blocks duplicate submits', 
   await page.locator('#open-feedback').click();
   const form = page.locator('#feedback-form');
   await expect(form).toBeVisible();
-  await expect(form.locator('select[name="type"] option')).toHaveText(['General feedback', 'Feature request', 'Bug report']);
+  await expect(form.locator('select[name="feedback_type"] option')).toHaveText(['General feedback', 'Feature request', 'Bug report']);
   await expect(page.locator('#feedback-context-preview')).toContainText('platform');
   await expect(page.locator('#feedback-disclosure')).toContainText('persistent pseudonymous identifier');
-  await expect(form.locator('input[name="reply_email"]')).toHaveValue('');
+  await expect(form.locator('input[name="feedback_reply_email"]')).toHaveValue('');
   // Email and GitHub options are kept.
   await expect(page.locator('#feedback-shell')).toContainText('tiller-router@hgolabs.com');
 
-  await form.locator('select[name="type"]').selectOption('bug');
-  await form.locator('input[name="subject"]').fill('Browser test');
-  await form.locator('textarea[name="message"]').fill('Something broke');
+  await form.locator('select[name="feedback_type"]').selectOption('bug');
+  await form.locator('input[name="feedback_subject"]').fill('Browser test');
+  await form.locator('textarea[name="feedback_message"]').fill('Something broke');
 
   await page.route('**/api/admin/feedback', route => route.request().method() === 'POST'
     ? route.fulfill({ status: 502, json: { error: { code: 'feedback_uncertain', message: 'Delivery could not be confirmed. Your message may already have been received; check before sending it again.' }, uncertain: true } })
     : route.continue());
   await form.getByRole('button', { name: 'Submit feedback' }).click();
   await expect(page.locator('#feedback-error')).toContainText('may already have been received');
-  await expect(form.locator('textarea[name="message"]')).toHaveValue('Something broke');
-  await expect(form.locator('input[name="subject"]')).toHaveValue('Browser test');
+  await expect(form.locator('textarea[name="feedback_message"]')).toHaveValue('Something broke');
+  await expect(form.locator('input[name="feedback_subject"]')).toHaveValue('Browser test');
 
   await page.unroute('**/api/admin/feedback');
   let release;
@@ -117,7 +117,7 @@ test('feedback form keeps the message on failure and blocks duplicate submits', 
   await expect(page.locator('#feedback-status')).toContainText('your feedback was sent');
   expect(posts).toBe(1);
   expect(sent).toEqual({ type: 'bug', subject: 'Browser test', message: 'Something broke', reply_email: '', include_context: false });
-  await expect(form.locator('textarea[name="message"]')).toHaveValue('');
+  await expect(form.locator('textarea[name="feedback_message"]')).toHaveValue('');
   await expect(submit).toBeEnabled();
 
   await form.getByRole('button', { name: 'Cancel' }).click();

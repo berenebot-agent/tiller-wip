@@ -3862,10 +3862,10 @@ async function loadFeedbackInfo() {
   }
 }
 function updateFeedbackCount() {
-  const n = $('#feedback-form').elements.message.value.length;
+  const n = $('#feedback-form').elements.feedback_message.value.length;
   $('#feedback-message-count').textContent = `${n.toLocaleString()} / 5,000`;
 }
-$('#feedback-form').elements.message.addEventListener('input', updateFeedbackCount);
+$('#feedback-form').elements.feedback_message.addEventListener('input', updateFeedbackCount);
 $('#feedback-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (feedbackSending) return;
@@ -3878,8 +3878,8 @@ $('#feedback-form').addEventListener('submit', async event => {
   $('#feedback-status').textContent = 'Sending… The first message from an installation can take up to a minute.';
   try {
     await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({
-      type: values.get('type'), subject: values.get('subject') || '', message: values.get('message') || '',
-      reply_email: values.get('reply_email') || '', include_context: values.get('include_context') === '1',
+      type: values.get('feedback_type'), subject: values.get('feedback_subject') || '', message: values.get('feedback_message') || '',
+      reply_email: values.get('feedback_reply_email') || '', include_context: values.get('feedback_include_context') === '1',
     }) });
     form.reset();
     updateFeedbackCount();
