@@ -364,6 +364,15 @@ func TestDoNotTrackOverridesConsent(t *testing.T) {
 			noIdentity(t, f.dir)
 		})
 	}
+	t.Run("hides the banner", func(t *testing.T) {
+		c := newCollector(t)
+		f := newFixture(t, c)
+		t.Setenv("DO_NOT_TRACK", "1")
+		m := f.manager(t)
+		if st := m.Status(); st.State != telemetry.Undecided || st.ShowBanner {
+			t.Fatalf("status = %+v", st)
+		}
+	})
 }
 
 // Preview needs no network and creates no identity, and is documented.

@@ -547,12 +547,15 @@ func (m *Manager) Status() Status {
 	st.Version = SanitizeVersion(m.opts.Version)
 	st.PolicyVersion = m.opts.PolicyVersion
 	st.Reporting = st.State == Enabled && !st.Held && !st.DoNotTrack && st.Available
-	st.ShowBanner = st.Available && st.State == Undecided
+	// DO_NOT_TRACK already answers the question for automatic reporting, so
+	// the banner is not shown; the settings page still offers the choice.
+	st.ShowBanner = st.Available && st.State == Undecided && !st.DoNotTrack
 	return st
 }
 
 // ShowBanner reports whether the consent banner is due: no decision yet, or
-// consent that must be renewed after a material scope change.
+// consent that must be renewed after a material scope change, and
+// DO_NOT_TRACK is not set.
 func (m *Manager) ShowBanner() bool {
 	return m.Status().ShowBanner
 }

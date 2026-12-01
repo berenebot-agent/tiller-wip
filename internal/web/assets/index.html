@@ -164,6 +164,19 @@
       </header>
       <div class="feedback-body">
         <p>We are actively building Tiller Router and we would love to hear from you. Bug reports, feature ideas, rough edges, or anything else — your feedback shapes what comes next.</p>
+        <form id="feedback-form" class="stack-form feedback-form" autocomplete="off" hidden>
+          <h2>Send feedback</h2>
+          <label>Category <select name="type" required><option value="general">General feedback</option><option value="feature_request">Feature request</option><option value="bug">Bug report</option></select></label>
+          <label>Subject <span class="meta-line">(optional)</span><input name="subject" type="text" maxlength="200" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+          <label>Message <textarea name="message" rows="7" maxlength="5000" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></textarea><span class="meta-line" id="feedback-message-count">0 / 5,000</span></label>
+          <label>Reply email <span class="meta-line">(optional — only if you would like a reply)</span><input name="reply_email" type="email" maxlength="254" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+          <label class="check-label"><input type="checkbox" name="include_context" value="1"> Include basic technical context: <span id="feedback-context-preview"></span></label>
+          <p class="meta-line" id="feedback-disclosure">Your feedback is sent by this Tiller Router server to QuollCall, the feedback service operated by HGO Labs. It includes the application version and this installation's persistent pseudonymous identifier. It does not include usage statistics, logs or configuration, and it does not turn on telemetry.</p>
+          <p class="form-error" id="feedback-error" role="alert"></p>
+          <p class="meta-line feedback-status" id="feedback-status" role="status" aria-live="polite"></p>
+          <div class="setting-actions"><button class="btn btn-primary" type="submit" id="feedback-submit">Submit feedback</button><button class="btn btn-secondary" type="button" id="feedback-cancel">Cancel</button></div>
+        </form>
+        <p id="feedback-unavailable" hidden>Feedback submission is unavailable on this installation, so please use email or GitHub below.</p>
         <p>Email us any time at <a href="mailto:tiller-router@hgolabs.com">tiller-router@hgolabs.com</a> and we will get back to you.</p>
         <p>Prefer GitHub? Tiller Router is open source — browse the code, open an issue, or send a pull request at <a href="https://github.com/dellarb/tiller-router" target="_blank" rel="noopener">github.com/dellarb/tiller-router</a>.</p>
       </div>
@@ -190,6 +203,7 @@
       <div class="platform-exposed-banner" id="platform-insecure-banner" role="alert" hidden><strong>Console session cookie is not Secure.</strong> This console is being served over plain HTTP, so the session cookie cannot be marked <code>Secure</code>. Keep the listener on a restricted network or a VPN, or terminate TLS in front of it with <code>X-Forwarded-Proto: https</code> from a proxy listed in <code>TILLER_TRUSTED_PROXY</code>.</div>
       <header class="platform-header"><div><h1>Hosted operations</h1></div><button class="btn-link" id="platform-logout" type="button">Sign out</button></header>
       <div id="platform-flash" class="flash" role="status" aria-live="polite" hidden></div>
+      <section class="telemetry-banner" data-telemetry-banner="platform" aria-labelledby="telemetry-banner-title-platform" hidden><div class="telemetry-banner-text"><h2 id="telemetry-banner-title-platform">Help improve Tiller Router</h2><p data-telemetry-renewal hidden>The telemetry Tiller Router collects has changed since it was enabled, so reporting has stopped until you review it and choose again.</p><p>Tiller Router is free and open source. You can help improve it by voluntarily sharing limited technical statistics about your installation, feature usage and reliability.</p><p>Telemetry is entirely optional. Automatic reports never include prompts, completions, API keys, request contents or personal account information.</p><p class="form-error" data-telemetry-banner-error role="alert"></p></div><div class="telemetry-banner-actions"><button class="btn btn-small btn-secondary" type="button" data-telemetry-consent="enable">Enable telemetry</button><button class="btn btn-small btn-secondary" type="button" data-telemetry-consent="disable">Keep disabled</button><a class="btn btn-small btn-secondary" href="/platform#telemetry" data-telemetry-view>View collected data</a><button class="btn-link" type="button" data-telemetry-dismiss title="Telemetry stays disabled">Dismiss for now</button></div></section>
       <nav class="platform-tabs" id="platform-tabs" role="tablist" aria-label="Platform sections" aria-orientation="horizontal" tabindex="-1">
         <button class="platform-tab active" id="platform-tab-overview" type="button" role="tab" aria-selected="true" aria-controls="platform-panel-overview" data-platform-tab="overview" tabindex="0">Overview</button>
         <button class="platform-tab" id="platform-tab-users" type="button" role="tab" aria-selected="false" aria-controls="platform-panel-users" data-platform-tab="users" tabindex="-1">Users</button>
@@ -198,6 +212,7 @@
         <button class="platform-tab" id="platform-tab-logs" type="button" role="tab" aria-selected="false" aria-controls="platform-panel-logs" data-platform-tab="logs" tabindex="-1">Logs</button>
         <button class="platform-tab" id="platform-tab-legal" type="button" role="tab" aria-selected="false" aria-controls="platform-panel-legal" data-platform-tab="legal" tabindex="-1">Legal</button>
         <button class="platform-tab" id="platform-tab-settings" type="button" role="tab" aria-selected="false" aria-controls="platform-panel-settings" data-platform-tab="settings" tabindex="-1">Settings</button>
+        <button class="platform-tab" id="platform-tab-telemetry" type="button" role="tab" aria-selected="false" aria-controls="platform-panel-telemetry" data-platform-tab="telemetry" tabindex="-1">Telemetry</button>
       </nav>
       <div class="platform-panels" id="platform-panels">
         <section class="platform-panel active" id="platform-panel-overview" role="tabpanel" aria-labelledby="platform-tab-overview">
@@ -235,6 +250,10 @@
         </section>
         <section class="platform-panel" id="platform-panel-legal" role="tabpanel" aria-labelledby="platform-tab-legal" hidden>
           <article class="system-card"><h2>Legal documents</h2><p>Published Terms of Service and Privacy Policy. Edits take effect immediately.</p><div class="platform-list" id="platform-legal-list"></div><p class="form-error" id="platform-legal-error" role="alert"></p></article>
+        </section>
+        <section class="platform-panel" id="platform-panel-telemetry" role="tabpanel" aria-labelledby="platform-tab-telemetry" hidden>
+          <div class="system-grid" id="platform-telemetry-panel"></div>
+          <p class="form-error" id="platform-telemetry-error" role="alert"></p>
         </section>
         <section class="platform-panel" id="platform-panel-settings" role="tabpanel" aria-labelledby="platform-tab-settings" hidden>
           <article class="system-card"><h2>Signup and authentication</h2><form id="platform-settings-form" class="stack-form"><label class="check-label"><input type="checkbox" name="hosted_signup_enabled"> Allow public signup</label><label>Audit retention (days) <input autocomplete="off" name="audit_retention_days" type="number" min="1" required></label><hr><h3>Search engines</h3><label class="check-label"><input type="checkbox" name="prevent_search_indexing"> Prevent search engines from indexing this hosted site</label><p class="meta-line">Adds a no-index directive to hosted responses. Search engines must still be allowed to crawl pages to see this directive.</p><hr><h3>Google sign-in</h3><label class="check-label"><input type="checkbox" name="google_signin_enabled"> Allow Google sign-in</label><label>OAuth client ID <input name="google_client_id" type="text" autocomplete="off"></label><label>OAuth client secret <input name="google_client_secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label><label class="check-label"><input type="checkbox" name="clear_google_client_secret"> Clear saved Google client secret</label><p class="meta-line">Google cannot be disabled or moved to a different OAuth client while accounts still depend on it. Each account must add a password and unlink Google first.</p><p class="meta-line" id="google-settings-status"></p><hr><h3>Cloudflare Turnstile</h3><label class="check-label"><input type="checkbox" name="turnstile_enabled"> Require Turnstile on signup and recovery</label><label>Site key <input name="turnstile_site_key" type="text" autocomplete="off"></label><label>Secret key <input name="turnstile_secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label><label class="check-label"><input type="checkbox" name="clear_turnstile_secret"> Clear saved Turnstile secret</label><p class="meta-line" id="turnstile-settings-status"></p><p class="form-error" id="platform-settings-error" role="alert"></p><button class="btn btn-primary" type="submit">Save platform settings</button></form></article>
@@ -279,6 +298,7 @@
 
     <main>
       <div id="flash" class="flash" role="status" aria-live="polite" hidden></div>
+      <section class="telemetry-banner" data-telemetry-banner="local" aria-labelledby="telemetry-banner-title-local" hidden><div class="telemetry-banner-text"><h2 id="telemetry-banner-title-local">Help improve Tiller Router</h2><p data-telemetry-renewal hidden>The telemetry Tiller Router collects has changed since it was enabled, so reporting has stopped until you review it and choose again.</p><p>Tiller Router is free and open source. You can help improve it by voluntarily sharing limited technical statistics about your installation, feature usage and reliability.</p><p>Telemetry is entirely optional. Automatic reports never include prompts, completions, API keys, request contents or personal account information.</p><p class="form-error" data-telemetry-banner-error role="alert"></p></div><div class="telemetry-banner-actions"><button class="btn btn-small btn-secondary" type="button" data-telemetry-consent="enable">Enable telemetry</button><button class="btn btn-small btn-secondary" type="button" data-telemetry-consent="disable">Keep disabled</button><a class="btn btn-small btn-secondary" href="#settings/privacy" data-telemetry-view>View collected data</a><button class="btn-link" type="button" data-telemetry-dismiss title="Telemetry stays disabled">Dismiss for now</button></div></section>
 
       <section class="view active" id="view-providers" aria-labelledby="providers-title">
         <header class="dashboard-header"><div><h1 id="providers-title">Providers</h1><p class="page-lede">Upstream accounts Tiller routes to. Models are discovered automatically; credentials are encrypted and never shown again.</p></div><button class="btn btn-primary" id="add-provider">+ Add provider</button></header>
@@ -331,6 +351,7 @@
           <button class="settings-tab" type="button" role="tab" data-settings-tab="notifications">Notifications</button>
           <button class="settings-tab" type="button" role="tab" data-settings-tab="data">Data</button>
           <button class="settings-tab" type="button" role="tab" data-settings-tab="api" id="settings-tab-api" hidden>Management API</button>
+          <button class="settings-tab" type="button" role="tab" data-settings-tab="privacy" id="settings-tab-privacy" hidden>Privacy &amp; Telemetry</button>
         </div>
         <div class="settings-panels">
           <div class="settings-panel system-grid" id="settings-panel-account" data-settings-panel="account" role="tabpanel" hidden>
@@ -382,6 +403,10 @@
                      <article class="system-card" id="backup-card"><h2>Backup database</h2><p>Exports use SQLite’s consistent snapshot mechanism and include all configuration, permissions, catalogues, and key hashes.</p><div class="backup-row"><a class="btn btn-primary" href="/api/admin/backup/export" id="download-backup">Download backup</a><span class="backup-warning">The backup contains encrypted provider credentials. The master key is stored separately and is required to restore them. Client secrets remain unrecoverable.</span></div></article>
            
          </div>
+          <div class="settings-panel system-grid" id="settings-panel-privacy" data-settings-panel="privacy" role="tabpanel" hidden>
+            <div class="system-grid" id="telemetry-panel"></div>
+            <p class="form-error" id="telemetry-error" role="alert"></p>
+          </div>
           <div class="settings-panel system-grid" id="settings-panel-api" data-settings-panel="api" role="tabpanel" hidden>
             <article class="system-card settings-card">
               <h2>Management API</h2>

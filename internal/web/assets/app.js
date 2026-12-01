@@ -442,7 +442,7 @@ function renderIdentity(session) {
   identity.disabled = !hosted;
   identity.title = hosted ? 'Account settings' : '';
 }
-function showApp(session) { hideBoot(); state.csrf = session.csrf_token; setSessionHint(true); renderIdentity(session); $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#app').hidden = false; $('#app-footer').hidden = runtimeMode !== 'hosted'; if (providerFromHash()) { history.replaceState(history.state, '', '/' + location.hash); state.view = 'providers'; } liveStart(); navigate(state.view, { fromLocation: true }); if (runtimeMode === 'hosted') { renderFooterFeedback(); refreshWizardButton(true); loadPlanSnapshot(); } else if (runtimeWizardEnabled) { refreshWizardButton(true); } }
+function showApp(session) { hideBoot(); state.csrf = session.csrf_token; setSessionHint(true); renderIdentity(session); $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#app').hidden = false; $('#app-footer').hidden = runtimeMode !== 'hosted'; if (providerFromHash()) { history.replaceState(history.state, '', '/' + location.hash); state.view = 'providers'; } liveStart(); navigate(state.view, { fromLocation: true }); if (runtimeMode === 'hosted') { renderFooterFeedback(); refreshWizardButton(true); loadPlanSnapshot(); } else { refreshTelemetryBanner('local'); if (runtimeWizardEnabled) refreshWizardButton(true); } }
 function showAccountDeleteConfirmation({ email, google, passkey = false }) {
   hideBoot();
   $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-google-link-shell').hidden = true;
@@ -909,7 +909,7 @@ async function probePlatformLogin() {
   }
 }
 
-const PLATFORM_TABS = ['overview', 'users', 'plans', 'mail', 'logs', 'legal', 'settings'];
+const PLATFORM_TABS = ['overview', 'users', 'plans', 'mail', 'logs', 'legal', 'settings', 'telemetry'];
 function platformTabFromHash() {
   const tab = location.hash.replace(/^#\/?/, '').split('/')[0];
   return PLATFORM_TABS.includes(tab) ? tab : 'overview';
@@ -921,6 +921,8 @@ function showPlatformExposure(session) {
   // Accepted for a VPN-restricted console (SECURITY.md), never silent.
   const insecure = $('#platform-insecure-banner');
   if (insecure) insecure.hidden = !session?.console_insecure;
+  // Hosted installation telemetry consent belongs to the platform admin.
+  refreshTelemetryBanner('platform');
 }
 async function selectPlatformTab(tab, { push = true } = {}) {
   if (!PLATFORM_TABS.includes(tab)) tab = 'overview';
@@ -975,7 +977,7 @@ async function navigate(view, { fromLocation = false } = {}) {
     else history.pushState(null, '', desiredHash);
   }
   $$('.view').forEach(panel => panel.classList.toggle('active', panel.id === `view-${view}`)); $$('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === view));
-  try { if (view === 'providers') await loadProviders(); if (view === 'virtual') await loadVirtual(); if (view === 'clients') await loadClients(); if (view === 'activity') { showActivityTab(activityTabFromHash()); await loadActivityView(); } if (view === 'settings') { showSettingsTab(settingsTabFromHash() || settingsTab); await loadSettings(); if (settingsTab === 'account') await loadAccount(); if (settingsTab === 'api') await loadManagementTokens(); } }
+  try { if (view === 'providers') await loadProviders(); if (view === 'virtual') await loadVirtual(); if (view === 'clients') await loadClients(); if (view === 'activity') { showActivityTab(activityTabFromHash()); await loadActivityView(); } if (view === 'settings') { showSettingsTab(settingsTabFromHash() || settingsTab); await loadSettings(); if (settingsTab === 'account') await loadAccount(); if (settingsTab === 'api') await loadManagementTokens(); if (settingsTab === 'privacy') await loadTelemetry('local'); } }
   catch (error) { flash(errorMessage(error), 'error'); }
   if (view !== 'activity') destroyActivityView();
 }
@@ -3444,10 +3446,10 @@ $('#api-tokens-body').addEventListener('click', event => {
 // Settings tabs. Account is gated on hosted/passkeys, Management API on local
 // mode; the others carry the existing config cards. The hash reflects the
 // sub-tab (#settings/<tab>) so deep links work.
-const SETTINGS_TABS = ['account', 'routing', 'logging', 'notifications', 'data', 'api'];
+const SETTINGS_TABS = ['account', 'routing', 'logging', 'notifications', 'data', 'api', 'privacy'];
 let settingsTab = 'routing';
 function showSettingsTab(tab) {
-  if (!SETTINGS_TABS.includes(tab) || (tab === 'account' && !accountTabAvailable()) || false) tab = 'routing';
+  if (!SETTINGS_TABS.includes(tab) || (tab === 'account' && !accountTabAvailable()) || (tab === 'privacy' && runtimeMode === 'hosted')) tab = 'routing';
   settingsTab = tab;
   $$('.settings-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.settingsTab === tab));
   $$('.settings-panel').forEach(panel => { const active = panel.dataset.settingsPanel === tab; panel.classList.toggle('active', active); panel.hidden = !active; });
@@ -3455,7 +3457,8 @@ function showSettingsTab(tab) {
   $('#settings-tab-api').hidden = false;
   // Account and Management API actions save themselves; the shared save bar
   // only applies to the config cards.
-  $('.settings-savebar').hidden = tab === 'account' || tab === 'api' || tab === 'data';
+  $('#settings-tab-privacy').hidden = runtimeMode === 'hosted';
+  $('.settings-savebar').hidden = tab === 'account' || tab === 'api' || tab === 'data' || tab === 'privacy';
   if (tab === 'logging' && runtimeMode !== 'hosted') {
     $$('[data-local-log-storage]').forEach(element => element.hidden = false);
     refreshActivityStorage();
@@ -3467,12 +3470,13 @@ function showSettingsTab(tab) {
 function accountTabAvailable() {
   return runtimeMode === 'hosted' || runtimePasskeysEnabled;
 }
-$$('.settings-tab').forEach(btn => btn.addEventListener('click', () => { showSettingsTab(btn.dataset.settingsTab); const hash = btn.dataset.settingsTab === 'routing' ? '#settings' : `#settings/${btn.dataset.settingsTab}`; if (location.hash !== hash) history.pushState(null, '', hash); if (btn.dataset.settingsTab === 'account') loadAccount(); if (btn.dataset.settingsTab === 'api') loadManagementTokens(); }));
+$$('.settings-tab').forEach(btn => btn.addEventListener('click', () => { showSettingsTab(btn.dataset.settingsTab); const hash = btn.dataset.settingsTab === 'routing' ? '#settings' : `#settings/${btn.dataset.settingsTab}`; if (location.hash !== hash) history.pushState(null, '', hash); if (btn.dataset.settingsTab === 'account') loadAccount(); if (btn.dataset.settingsTab === 'api') loadManagementTokens(); if (btn.dataset.settingsTab === 'privacy') loadTelemetry('local').catch(error => { $('#telemetry-error').textContent = errorMessage(error, 'Could not load telemetry settings.'); }); }));
 // The Account tab is hidden until the runtime probe reports whether this is a
 // hosted install or a local install with passkeys enabled. applyAccountTabVisibility
 // runs once /api/runtime has been parsed (see initialise()).
 function applyAccountTabVisibility() {
   $('#settings-tab-account').hidden = !accountTabAvailable();
+  $('#settings-tab-privacy').hidden = runtimeMode === 'hosted';
   $('#settings-tab-api').hidden = false;
 }
 
@@ -3686,6 +3690,7 @@ function showFeedback() {
   $('#login-shell').hidden = true; $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
   $('#feedback-shell').hidden = false;
   $('#feedback-shell').scrollTop = 0;
+  loadFeedbackInfo();
 }
 // The footer link is built in JS so the label stays in one place with the panel
 // copy. It opens the same feedback panel as the top-bar button.
@@ -3697,9 +3702,208 @@ function renderFooterFeedback() {
 // closing it returns to the app. showFeedback is never the entry point for an
 // unauthenticated visitor, so there is no login fallback to handle.
 $('#open-feedback').addEventListener('click', showFeedback);
-$('#feedback-back').addEventListener('click', () => {
+$('#feedback-back').addEventListener('click', () => closeFeedback());
+
+// ---- Privacy & Telemetry (opt-in QuollCall installation telemetry) ----
+// One renderer serves the self-hosted Settings tab (installation admin) and
+// the hosted platform console (platform admin). Hosted tenants never see
+// either: their console has no telemetry route. The consent decision is
+// stored server-side; "Dismiss for now" only hides the banner for this
+// browser session and leaves telemetry disabled.
+const TELEMETRY_SCOPES = {
+  local: { api: '/api/admin/telemetry', panel: '#telemetry-panel', error: '#telemetry-error' },
+  platform: { api: '/api/platform/telemetry', panel: '#platform-telemetry-panel', error: '#platform-telemetry-error' },
+};
+const TELEMETRY_DISMISS_KEY = 'tiller-telemetry-banner-dismissed';
+function telemetryBanner(scope) { return $(`[data-telemetry-banner="${scope}"]`); }
+function telemetryDismissed() { try { return sessionStorage.getItem(TELEMETRY_DISMISS_KEY) === '1'; } catch { return false; } }
+function renderTelemetryBanner(scope, status) {
+  const banner = telemetryBanner(scope);
+  if (!banner) return;
+  banner.hidden = !status?.show_banner || telemetryDismissed();
+  $('[data-telemetry-renewal]', banner).hidden = !status?.renewal;
+}
+async function refreshTelemetryBanner(scope) {
+  const banner = telemetryBanner(scope);
+  if (!banner) return;
+  try { renderTelemetryBanner(scope, (await api(`${TELEMETRY_SCOPES[scope].api}?banner=1`)).status); }
+  catch { banner.hidden = true; }
+}
+function telemetryStatusLabel(st) {
+  if (st.reporting) return ['Enabled', 'badge-good'];
+  if (st.state === 'enabled') return ['Enabled, not reporting', 'badge-warn'];
+  if (st.unsaved) return ['Disabled — not saved yet', 'badge-warn'];
+  if (st.state === 'disabled') return ['Disabled', 'badge-neutral'];
+  if (st.renewal) return ['Disabled — renewed consent needed', 'badge-warn'];
+  return ['Disabled — no decision yet', 'badge-neutral'];
+}
+function telemetryInterval(hours) { return hours === 24 ? 'Every 24 hours' : `Every ${hours} hours`; }
+function renderTelemetryPanel(scope, view) {
+  const st = view.status || {};
+  const [label, badge] = telemetryStatusLabel(st);
+  const hosted = scope === 'platform';
+  const warn = text => `<p class="danger-note telemetry-warning">${text}</p>`;
+  const warnings = [
+    !st.available ? warn(`Telemetry is unavailable on this installation${st.unavailable ? `: ${h(st.unavailable)}` : ''}. Nothing is sent automatically and feedback submission is off. The rest of Tiller Router is unaffected.`) : '',
+    st.unsaved ? warn('<b>Your choice to disable telemetry has not been saved.</b> Reporting stopped immediately and nothing more is being sent. Tiller Router removed the stored consent where it could and retries saving the choice every minute and at shutdown. Make the data directory writable. If the server restarts before the choice is saved, check this page and disable telemetry again.') : '',
+    st.held ? warn('<b>Reporting is held off.</b> Telemetry was enabled, but the consent file in the data directory could not be updated when the server started, so a later choice to disable it could not be saved either. Nothing is sent. Make the data directory writable, then choose Enable telemetry again.') : '',
+    st.renewal ? warn('The data collected has changed since telemetry was enabled, so reporting has stopped until you review the payload below and enable it again.') : '',
+    st.do_not_track ? warn('<b>DO_NOT_TRACK is set</b> in this server\'s environment. Automatic reporting is off regardless of the choice below. Remove the variable and restart to let the choice take effect. Explicit feedback still works.') : '',
+  ].join('');
+  const enabled = st.state === 'enabled' && !st.held;
+  const catalog = (view.catalog || []).map(m => `<tr><td><code>${h(m.Name)}</code></td><td>${h(m.Kind)}</td><td>${h(m.Description)}</td></tr>`).join('');
+  const preview = view.preview ? JSON.stringify(view.preview, null, 2) : '';
+  $(TELEMETRY_SCOPES[scope].panel).innerHTML = `
+    <article class="system-card telemetry-card" data-telemetry-scope="${scope}">
+      <h2>Privacy &amp; Telemetry</h2>
+      <p>Tiller Router is free and open source. You can help improve it by voluntarily sharing limited technical statistics about ${hosted ? 'this hosted platform' : 'this installation'}, feature usage and reliability. Telemetry is pseudonymous installation telemetry: it is optional and off until ${hosted ? 'the platform administrator' : 'the administrator'} turns it on. Automatic reports never include prompts, completions, system instructions, request or response bodies, tool calls, API keys, provider credentials or URLs, model names, client or tenant identifiers, email addresses, logs or billing records.</p>
+      ${warnings}
+      <dl class="telemetry-facts">
+        <dt>Status</dt><dd><span class="badge ${badge}" data-telemetry-status>${h(label)}</span></dd>
+        <dt>Destination</dt><dd><code>${h(st.collector)}</code> (QuollCall, operated by ${h(st.operator)})</dd>
+        <dt>Frequency</dt><dd>${h(telemetryInterval(st.interval_hours))}. The first report is sent when telemetry is enabled, and one more each time the application version changes.</dd>
+        <dt>Application version</dt><dd><code>${h(st.version || '—')}</code></dd>
+        <dt>Environment</dt><dd><code>${h(st.environment)}</code>${st.deployment ? ` · deployment <code>${h(st.deployment)}</code>` : ''} · platform <code>${h(st.platform)}</code></dd>
+        <dt>DO_NOT_TRACK</dt><dd>${st.do_not_track ? 'Set — automatic reporting is forced off' : 'Not set'}</dd>
+        <dt>Consent policy</dt><dd>Version ${h(st.policy_version)}</dd>
+      </dl>
+      <p class="form-error" data-telemetry-action-error role="alert"></p>
+      <div class="setting-actions telemetry-actions">
+        <button class="btn btn-primary" type="button" data-telemetry-consent="enable"${enabled || !st.available ? ' disabled' : ''}>Enable telemetry</button>
+        <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
+      </div>
+    </article>
+    <article class="system-card telemetry-card">
+      <h2>What is sent</h2>
+      <h3>With every report</h3>
+      <p>The consent level and policy version, a random session identifier that changes every time the server starts, the environment (<code>self-hosted</code> or <code>hosted</code>), the deployment method when known, the operating system and CPU architecture, process uptime in seconds, and the application metrics below.</p>
+      <h3>Envelope, added only at transmission</h3>
+      <p>Each transmission is wrapped in a signed envelope carrying the product (<code>tiller-router</code>), the application version, a timestamp, a random submission identifier, a proof of work and a signature, plus a <b>persistent pseudonymous installation identifier</b>: a public key generated on the first permitted transmission and stored under the data directory. It lets the collector count installations and link one installation's reports over time, so it is pseudonymous, not anonymous. The collector also sees the server's IP address when it connects.</p>
+      <h3>Application metrics</h3>
+      <p>All values are ${hosted ? 'totals across every account on this platform; nothing is broken down per account, user, client, provider or model' : 'installation-wide totals; nothing is broken down per client, provider or model'}. Gauges are counts read from configuration at report time. Process counters start at zero when the server starts, are kept in memory only and reset on restart. They count from server start whatever the telemetry choice, so the first report after enabling can include activity from before you enabled it; nothing is sent before that. Error counters carry a fixed category, never an error message.</p>
+      <div class="activity-table-shell"><table class="form-table telemetry-catalog"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>${catalog}</tbody></table></div>
+      <h3>Preview of the next report</h3>
+      ${preview ? `<p>Exactly the <code>data</code> object that would be sent now. Building it does not contact the collector, create an identity or compute a proof of work. The session identifier is shown as zeros, and the envelope fields above are added only at transmission.</p><pre class="telemetry-preview" data-telemetry-preview>${h(preview)}</pre>` : '<p>No preview is available.</p>'}
+      <h3>Withdrawing consent</h3>
+      <p>Disabling telemetry takes effect immediately: it is saved, any report in progress is cancelled where possible, and no further automatic reports are sent. A report the collector already received cannot be recalled; submitted data expires under the collector's retention policy. Feedback sent from the Feedback page is separate and works whether telemetry is on or off.</p>
+      <p><a href="${h(st.privacy_url)}" target="_blank" rel="noopener noreferrer">Tiller Router telemetry and privacy</a> · <a href="${h(st.retention_url)}" target="_blank" rel="noopener noreferrer">QuollCall privacy and retention</a></p>
+    </article>`;
+}
+async function loadTelemetry(scope) {
+  $(TELEMETRY_SCOPES[scope].error).textContent = '';
+  const view = await api(TELEMETRY_SCOPES[scope].api);
+  renderTelemetryPanel(scope, view);
+  renderTelemetryBanner(scope, view.status);
+}
+let telemetryConsentBusy = false;
+async function setTelemetryConsent(scope, consent, source) {
+  if (telemetryConsentBusy) return;
+  telemetryConsentBusy = true;
+  const errorEl = source.closest('[data-telemetry-banner]') ? $('[data-telemetry-banner-error]', telemetryBanner(scope)) : $('[data-telemetry-action-error]', $(TELEMETRY_SCOPES[scope].panel));
+  $$('[data-telemetry-consent]').forEach(b => { b.dataset.wasDisabled = b.disabled ? '1' : ''; b.disabled = true; });
+  if (errorEl) errorEl.textContent = '';
+  try {
+    const view = await api(`${TELEMETRY_SCOPES[scope].api}/consent`, { method: 'POST', body: JSON.stringify({ consent }) });
+    renderTelemetryBanner(scope, view.status);
+    (scope === 'platform' ? platformFlash : flash)(consent === 'enable' ? 'Telemetry enabled. Thank you!' : 'Telemetry disabled.');
+  } catch (error) {
+    if (error.data?.status) renderTelemetryBanner(scope, error.data.status);
+    if (errorEl) errorEl.textContent = errorMessage(error, 'The telemetry choice could not be saved.');
+  } finally {
+    telemetryConsentBusy = false;
+    $$('[data-telemetry-consent]').forEach(b => { b.disabled = b.dataset.wasDisabled === '1'; });
+    const panel = $(TELEMETRY_SCOPES[scope].panel);
+    if (panel && panel.offsetParent !== null) {
+      const keep = $('[data-telemetry-action-error]', panel)?.textContent || '';
+      try { await loadTelemetry(scope); } catch { /* the error line already explains */ }
+      const after = $('[data-telemetry-action-error]', panel);
+      if (after && keep) after.textContent = keep;
+    }
+  }
+}
+document.addEventListener('click', event => {
+  const consent = event.target.closest('[data-telemetry-consent]');
+  const dismiss = event.target.closest('[data-telemetry-dismiss]');
+  const holder = (consent || dismiss)?.closest('[data-telemetry-banner], [data-telemetry-scope], #telemetry-panel, #platform-telemetry-panel');
+  if (!holder) return;
+  const scope = holder.dataset.telemetryBanner || holder.dataset.telemetryScope || (holder.id === 'platform-telemetry-panel' ? 'platform' : 'local');
+  if (consent) { setTelemetryConsent(scope, consent.dataset.telemetryConsent, consent); return; }
+  try { sessionStorage.setItem(TELEMETRY_DISMISS_KEY, '1'); } catch { /* telemetry stays disabled either way */ }
+  telemetryBanner(scope).hidden = true;
+});
+$$('[data-telemetry-view]').forEach(link => link.addEventListener('click', event => {
+  if (link.closest('[data-telemetry-banner="platform"]')) { event.preventDefault(); selectPlatformTab('telemetry'); return; }
+  event.preventDefault(); history.pushState(null, '', '#settings/privacy'); navigate('settings');
+}));
+function platformFlash(message) {
+  const el = $('#platform-flash');
+  if (!el) return;
+  el.textContent = message; el.hidden = false;
+  clearTimeout(platformFlash.timer);
+  platformFlash.timer = setTimeout(() => { el.hidden = true; }, 4000);
+}
+
+// ---- Feedback form ----
+// Submitted to this server (session + CSRF), which relays it to QuollCall.
+// The browser never contacts the collector. Feedback never changes telemetry.
+let feedbackSending = false;
+async function loadFeedbackInfo() {
+  const form = $('#feedback-form');
+  try {
+    const info = await api('/api/admin/feedback');
+    const ctx = info.context || {};
+    $('#feedback-context-preview').textContent = ['environment', 'platform', 'deployment'].filter(k => ctx[k]).map(k => `${k} ${ctx[k]}`).join(', ');
+    $('#feedback-disclosure').textContent = `Your feedback is sent by this Tiller Router server to QuollCall, the feedback service operated by ${info.operator || 'HGO Labs'}. It includes the application version (${info.version || 'unknown'}) and this installation's persistent pseudonymous identifier. It does not include usage statistics, logs or configuration, and it does not turn on telemetry. Your reply email is only sent if you enter one.`;
+    form.hidden = !info.available;
+    $('#feedback-unavailable').hidden = !!info.available;
+  } catch {
+    form.hidden = true;
+    $('#feedback-unavailable').hidden = false;
+  }
+}
+function updateFeedbackCount() {
+  const n = $('#feedback-form').elements.message.value.length;
+  $('#feedback-message-count').textContent = `${n.toLocaleString()} / 5,000`;
+}
+$('#feedback-form').elements.message.addEventListener('input', updateFeedbackCount);
+$('#feedback-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (feedbackSending) return;
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const values = new FormData(form);
+  feedbackSending = true;
+  $('#feedback-submit').disabled = true;
+  $('#feedback-error').textContent = '';
+  $('#feedback-status').textContent = 'Sending… The first message from an installation can take up to a minute.';
+  try {
+    await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({
+      type: values.get('type'), subject: values.get('subject') || '', message: values.get('message') || '',
+      reply_email: values.get('reply_email') || '', include_context: values.get('include_context') === '1',
+    }) });
+    form.reset();
+    updateFeedbackCount();
+    $('#feedback-status').textContent = 'Thank you — your feedback was sent.';
+  } catch (error) {
+    // The form keeps everything typed so it can be sent again.
+    $('#feedback-status').textContent = '';
+    $('#feedback-error').textContent = errorMessage(error, 'Your feedback could not be sent. Your message is kept so you can try again.');
+  } finally {
+    feedbackSending = false;
+    $('#feedback-submit').disabled = false;
+  }
+});
+function closeFeedback() {
   $('#feedback-shell').hidden = true;
   $('#app').hidden = false;
+}
+$('#feedback-cancel').addEventListener('click', () => {
+  if (feedbackSending) return;
+  $('#feedback-form').reset();
+  updateFeedbackCount();
+  $('#feedback-error').textContent = '';
+  $('#feedback-status').textContent = '';
+  closeFeedback();
 });
 
 // showLegalDocument renders a published legal document in the full-width legal
@@ -4730,6 +4934,7 @@ function platformErrorElementID(tab) {
     logs: '#platform-audit-error',
     legal: '#platform-legal-error',
     settings: '#platform-settings-error',
+    telemetry: '#platform-telemetry-error',
   };
   return map[tab] || '';
 }
@@ -4804,6 +5009,7 @@ async function loadPlatformDashboard(tab = state.platformTab) {
   if (tab === 'logs') { await loadPlatformAudit(); return; }
   if (tab === 'legal') { await loadPlatformLegal(); return; }
   if (tab === 'settings') { await Promise.all([loadPlatformSettings(), loadPlatformAnalytics()]); return; }
+  if (tab === 'telemetry') { await loadTelemetry('platform'); return; }
 }
 
 function renderHostedAnalytics(analytics) {

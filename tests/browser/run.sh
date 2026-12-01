@@ -45,7 +45,7 @@ auto_workers() {
 }
 
 workers=${TILLER_BROWSER_WORKERS:-${PLAYWRIGHT_WORKERS:-$(auto_workers)}}
-specs=(admin.spec.js live.spec.js capabilities.spec.js oauth-redirect.spec.js analytics.spec.js provider-usage.spec.js provider-history.spec.js google-link.spec.js passkey.spec.js api-tokens.spec.js templates.spec.js turnstile-gate.spec.js)
+specs=(admin.spec.js live.spec.js capabilities.spec.js oauth-redirect.spec.js analytics.spec.js provider-usage.spec.js provider-history.spec.js google-link.spec.js passkey.spec.js api-tokens.spec.js templates.spec.js turnstile-gate.spec.js telemetry.spec.js)
 if [ -n "${TILLER_BROWSER_SPECS:-}" ]; then
     read -r -a specs <<< "$TILLER_BROWSER_SPECS"
     workers=1
@@ -205,6 +205,8 @@ for i in $(seq 0 $((workers - 1))); do
         -e TILLER_USERNAME=admin \
         -e TILLER_PASSWORD="$password" \
         -e TILLER_LOG_LEVEL=warn \
+    -e DO_NOT_TRACK=1 \
+        -e DO_NOT_TRACK=1 \
         -e TILLER_CONSOLE_REQUESTS_PER_MINUTE=100000 \
         "$ROUTER_IMAGE" >/dev/null
 done
@@ -226,6 +228,7 @@ docker run --rm -d --name "$run_id-router-activity" --network host \
     -e TILLER_USERNAME=admin \
     -e TILLER_PASSWORD="$password" \
     -e TILLER_LOG_LEVEL=warn \
+    -e DO_NOT_TRACK=1 \
     -e TILLER_CONSOLE_REQUESTS_PER_MINUTE=100000 \
     "$ROUTER_IMAGE" >/dev/null
 
@@ -243,8 +246,13 @@ docker run --rm -d --name "$run_id-router-firstrun" --network host \
     -v "$run_dir/firstrun-data:/data" \
     -e TILLER_LISTEN_ADDR="127.0.0.1:$firstrun_router_port" \
     -e TILLER_LOG_LEVEL=warn \
+    -e DO_NOT_TRACK=1 \
     "$ROUTER_IMAGE" >/dev/null
 phase_timing "containers started"
+
+# Every router runs with DO_NOT_TRACK=1: no browser test may send automatic
+# telemetry to the production QuollCall collector. Feedback submissions are
+# mocked in the browser (telemetry.spec.js) for the same reason.
 
 # Wait for every mock/router to become ready CONCURRENTLY. All containers were
 # started above, so polling them one at a time only serializes a wait that can
