@@ -3730,19 +3730,16 @@ feedbackDialog.addEventListener('cancel', event => {
 // One renderer serves the self-hosted Settings tab (installation admin) and
 // the hosted platform console (platform admin). Hosted tenants never see
 // either: their console has no telemetry route. The consent decision is
-// stored server-side; "Dismiss for now" only hides the banner for this
-// browser session and leaves telemetry disabled.
+// stored server-side.
 const TELEMETRY_SCOPES = {
   local: { api: '/api/admin/telemetry', panel: '#telemetry-panel', error: '#telemetry-error' },
   platform: { api: '/api/platform/telemetry', panel: '#platform-telemetry-panel', error: '#platform-telemetry-error' },
 };
-const TELEMETRY_DISMISS_KEY = 'tiller-telemetry-banner-dismissed';
 function telemetryBanner(scope) { return $(`[data-telemetry-banner="${scope}"]`); }
-function telemetryDismissed() { try { return sessionStorage.getItem(TELEMETRY_DISMISS_KEY) === '1'; } catch { return false; } }
 function renderTelemetryBanner(scope, status) {
   const banner = telemetryBanner(scope);
   if (!banner) return;
-  banner.hidden = !status?.show_banner || telemetryDismissed();
+  banner.hidden = !status?.show_banner;
   $('[data-telemetry-renewal]', banner).hidden = !status?.renewal;
 }
 async function refreshTelemetryBanner(scope) {
@@ -3822,7 +3819,8 @@ let telemetryConsentBusy = false;
 async function setTelemetryConsent(scope, consent, source) {
   if (telemetryConsentBusy) return;
   telemetryConsentBusy = true;
-  const errorEl = source.closest('[data-telemetry-banner]') ? $('[data-telemetry-banner-error]', telemetryBanner(scope)) : $('[data-telemetry-action-error]', $(TELEMETRY_SCOPES[scope].panel));
+  const banner = source.closest('[data-telemetry-banner]');
+  const errorEl = banner ? $('[data-telemetry-banner-error]', banner) : $('[data-telemetry-action-error]', $(TELEMETRY_SCOPES[scope].panel));
   $$('[data-telemetry-consent]').forEach(b => { b.dataset.wasDisabled = b.disabled ? '1' : ''; b.disabled = true; });
   if (errorEl) errorEl.textContent = '';
   try {
@@ -3831,7 +3829,9 @@ async function setTelemetryConsent(scope, consent, source) {
     if (consent === 'disable') (scope === 'platform' ? platformFlash : flash)('Telemetry disabled.');
   } catch (error) {
     if (error.data?.status) renderTelemetryBanner(scope, error.data.status);
-    if (errorEl) errorEl.textContent = errorMessage(error, 'The telemetry choice could not be saved.');
+    const message = errorMessage(error, 'The telemetry choice could not be saved.');
+    if (banner?.hidden) flash(message, 'error');
+    else if (errorEl) errorEl.textContent = message;
   } finally {
     telemetryConsentBusy = false;
     $$('[data-telemetry-consent]').forEach(b => { b.disabled = b.dataset.wasDisabled === '1'; });
@@ -3846,13 +3846,10 @@ async function setTelemetryConsent(scope, consent, source) {
 }
 document.addEventListener('click', event => {
   const consent = event.target.closest('[data-telemetry-consent]');
-  const dismiss = event.target.closest('[data-telemetry-dismiss]');
-  const holder = (consent || dismiss)?.closest('[data-telemetry-banner], [data-telemetry-scope], #telemetry-panel, #platform-telemetry-panel');
+  const holder = consent?.closest('[data-telemetry-banner], [data-telemetry-scope], #telemetry-panel, #platform-telemetry-panel');
   if (!holder) return;
   const scope = holder.dataset.telemetryBanner || holder.dataset.telemetryScope || (holder.id === 'platform-telemetry-panel' ? 'platform' : 'local');
-  if (consent) { setTelemetryConsent(scope, consent.dataset.telemetryConsent, consent); return; }
-  try { sessionStorage.setItem(TELEMETRY_DISMISS_KEY, '1'); } catch { /* telemetry stays disabled either way */ }
-  telemetryBanner(scope).hidden = true;
+  setTelemetryConsent(scope, consent.dataset.telemetryConsent, consent);
 });
 $$('[data-telemetry-view]').forEach(link => link.addEventListener('click', event => {
   if (link.closest('[data-telemetry-banner="platform"]')) { event.preventDefault(); selectPlatformTab('telemetry'); return; }

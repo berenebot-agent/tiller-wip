@@ -1065,7 +1065,7 @@ input.switch:checked{background:var(--blue)}
 .telemetry-banner h2{margin:0 0 4px;color:var(--ink);font:600 var(--fs-lg)/1.35 var(--sans)}
 .telemetry-banner p{margin:0 0 6px;max-width:80ch;color:var(--text-2);font-size:var(--fs-sm);line-height:1.5}
 .telemetry-banner p.form-error:empty{display:none}
-.telemetry-banner .telemetry-choices{margin:0 0 6px;padding-left:20px;max-width:80ch;color:var(--text-2);font-size:var(--fs-sm);line-height:1.5}
+.telemetry-banner .telemetry-choices{margin:0 0 6px;padding-left:20px;color:var(--text-2);font-size:var(--fs-sm);line-height:1.5}
 .telemetry-banner-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .telemetry-banner-actions .btn-link{font-size:var(--fs-sm)}
 .platform-card .telemetry-banner{margin:12px 0}

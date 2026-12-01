@@ -11,13 +11,14 @@ const undecided = {
   interval_hours: 24, environment: 'self-hosted', platform: 'linux/amd64', version: 'dev', policy_version: 1,
 };
 
-test('consent banner offers two sharing buttons and can be dismissed for the session', async ({ page }) => {
-  let consentWrites = 0;
+test('consent banner offers two sharing buttons and saves a decision to decline', async ({ page }) => {
+  let status = undecided;
   await page.route('**/api/admin/telemetry/consent', route => {
-    consentWrites++;
-    return route.fulfill({ json: { status: undecided } });
+    expect(route.request().postDataJSON()).toEqual({ consent: 'disable' });
+    status = { ...undecided, state: 'disabled', show_banner: false };
+    return route.fulfill({ json: { status } });
   });
-  await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: undecided } }));
+  await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status } }));
   await openAdmin(page);
   const banner = page.locator('[data-telemetry-banner="local"]');
   await expect(banner).toBeVisible();
@@ -31,14 +32,12 @@ test('consent banner offers two sharing buttons and can be dismissed for the ses
   expect(await count.getAttribute('class')).toBe(await metadata.getAttribute('class'));
   await expect(banner.locator('.telemetry-banner-text').getByRole('link', { name: 'View collected data' })).toBeVisible();
 
-  const dismiss = banner.getByRole('button', { name: 'Dismiss for now' });
-  await expect(dismiss).toHaveClass('btn-link');
-  await dismiss.click();
+  await banner.getByRole('button', { name: 'Don’t share data' }).click();
   await expect(banner).toBeHidden();
+  const refreshed = page.waitForResponse('**/api/admin/telemetry?banner=1');
   await page.reload();
-  await expect(page.locator('#app')).toBeVisible();
+  expect((await (await refreshed).json()).status.state).toBe('disabled');
   await expect(banner).toBeHidden();
-  expect(consentWrites).toBe(0);
 });
 
 test('Keep disabled in telemetry settings records the decision on the server', async ({ page }) => {

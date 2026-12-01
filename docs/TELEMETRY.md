@@ -36,10 +36,10 @@ Who decides:
   `/api/platform/telemetry` requires the platform session).
 - Management API tokens cannot read or change telemetry: the endpoints accept
   the administrator's browser session (with its CSRF token) only.
-- The banner offers two buttons, **Count my install** and **Share usage
-  metadata**. **View collected data** opens telemetry settings, where you can
-  also save the choice to keep telemetry disabled. **Dismiss for now** hides
-  the banner for the browser session and records no consent decision.
+- The banner offers **Count my install**, **Share usage metadata**, and
+  **Don’t share data**. Choosing **Don’t share data** saves the choice to keep
+  automatic reporting off. **View collected data** opens telemetry settings,
+  where you can review the data and change your choice.
 - The decision is stored in `<TILLER_DATA_DIR>/telemetry-consent.json`, not in
   the database, tenant settings or the browser, so it survives restarts,
   browser changes and ordinary upgrades. A decline is never asked again.
