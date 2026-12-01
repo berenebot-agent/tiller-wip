@@ -52,7 +52,7 @@ const (
 	// DefaultRetryInterval is how often an unsaved withdrawal is saved again.
 	DefaultRetryInterval = time.Minute
 	// PrivacyURL documents exactly what is sent.
-	PrivacyURL = "https://github.com/dellarb/tiller-router/blob/master/docs/TELEMETRY.md"
+	PrivacyURL = "https://github.com/dellarb/tiller-router/blob/main/docs/TELEMETRY.md"
 	// CollectorPrivacyURL is the collector operator's privacy and retention policy.
 	CollectorPrivacyURL = "https://github.com/dellarb/quollcall/blob/main/docs/privacy.md"
 
