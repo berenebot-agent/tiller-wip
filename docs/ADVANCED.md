@@ -231,6 +231,17 @@ One visible consequence of the frame boundary: the vendor sees the frame URL
 the page path from the script's own URL will report that path; set the path
 explicitly in the vendor's site settings if you need per-view breakdowns.
 
+## Hosted telemetry and feedback
+
+Opt-in installation telemetry is decided once for the whole hosted platform by
+the platform administrator, in the platform console's **Telemetry** tab, which
+also shows the consent banner. Tenants never see the banner and have no route
+to the status, the metric preview or the choice. Reports are installation-wide
+totals with `environment` set to `hosted` and one installation identity; nothing
+is broken down per account. Tenants can still send feedback from their console's
+Feedback page, limited to 5 submissions per user per hour. Set `DO_NOT_TRACK=1`
+to force automatic reporting off. See [TELEMETRY.md](TELEMETRY.md).
+
 ## DNS recovery after restarts
 
 Tiller uses system/Docker DNS first. If those servers fail (for example, Docker

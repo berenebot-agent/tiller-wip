@@ -7,6 +7,20 @@ a stable `1.0`.
 
 ## [Unreleased]
 
+- Opt-in pseudonymous installation telemetry through QuollCall (operated by HGO
+  Labs). It is off until the installation administrator enables it from a
+  non-blocking consent banner or Settings → Privacy & Telemetry (the platform
+  console's Telemetry tab in hosted mode; tenants cannot see or change it).
+  Reports contain configuration counts, logical request, fallback and
+  provider-attempt counters and fixed error categories, never prompts, bodies,
+  keys, model names or tenant data. The page lists every field and previews the
+  next report. `DO_NOT_TRACK=1` forces it off. See `docs/TELEMETRY.md`.
+- The Feedback page gains a Send feedback form (general, feature request, bug)
+  relayed by the server; it works with telemetry off and never enables it.
+  Email and GitHub options remain.
+- Dependencies: adding the QuollCall SDK (v0.1.0-rc2) raises `modernc.org/sqlite`
+  to v1.63.0 and `golang.org/x/crypto` to v0.59.0 with their transitive set.
+
 - Activity history loads captured request and response bodies when you open
   details, including for direct and fallback requests on mobile. The management
   Activity list API returns body-presence flags. Fetch the bodies at

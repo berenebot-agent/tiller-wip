@@ -35,6 +35,9 @@ services:
       TILLER_BACKUP_INTERVAL: ${TILLER_BACKUP_INTERVAL:-6h}
       TILLER_BACKUP_RETENTION: ${TILLER_BACKUP_RETENTION:-168h}
       TILLER_BACKUP_INCLUDE_ACTIVITY: ${TILLER_BACKUP_INCLUDE_ACTIVITY:-false}
+      # Opt-in telemetry is off until an administrator enables it in the UI.
+      # DO_NOT_TRACK=1 (or true) forces it off regardless. docs/TELEMETRY.md
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       # Local operator credential (optional). Omit BOTH for first-run setup in
       # the browser; set BOTH to skip it. Setting only one is a startup error.
       # TILLER_USERNAME / TILLER_PASSWORD are the current names. The legacy
