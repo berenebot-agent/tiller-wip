@@ -3782,9 +3782,9 @@ function renderTelemetryPanel(scope, view) {
       <p class="telemetry-status">Status <span class="badge ${badge}" data-telemetry-status>${h(label)}</span></p>
       <p class="form-error" data-telemetry-action-error role="alert"></p>
       <div class="setting-actions telemetry-actions">
+        <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
         <button class="btn btn-primary" type="button" data-telemetry-consent="count"${(enabled && st.level === 1) || !st.available ? ' disabled' : ''}>Count my install</button>
         <button class="btn btn-primary" type="button" data-telemetry-consent="metadata"${(enabled && st.level !== 1) || !st.available ? ' disabled' : ''}>Share usage metadata</button>
-        <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
       </div>
       <details class="telemetry-details">
         <summary>Reporting details</summary>
