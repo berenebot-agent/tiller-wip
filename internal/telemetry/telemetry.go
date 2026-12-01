@@ -43,10 +43,10 @@ const (
 	ConsentLevel = LevelMetadata
 	// LevelMetadata reports the install identity plus the documented
 	// application metrics and error counters.
-	LevelMetadata = 1
+	LevelMetadata = 2
 	// LevelCount reports only that an installation exists: no metrics and no
 	// error counters. It is narrower than LevelMetadata, so it needs no policy bump.
-	LevelCount = 2
+	LevelCount = 1
 	// DefaultInterval is the automatic reporting interval.
 	DefaultInterval = 24 * time.Hour
 	// DefaultRetryInterval is how often an unsaved withdrawal is saved again.

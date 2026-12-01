@@ -19,8 +19,8 @@ installation is in one of three states:
 | State | Behaviour |
 | --- | --- |
 | Undecided (new install, or an upgrade from a version without telemetry) | Nothing is sent. A banner offers the choice to the administrator. |
-| Enabled: usage metadata (level 1) | Reports are sent as described below. |
-| Enabled: install count only (level 2) | Only the common fields and the envelope are sent: no `metrics` and no `errors`. |
+| Enabled: usage metadata (level 2) | Reports are sent as described below. |
+| Enabled: install count only (level 1) | Only the common fields and the envelope are sent: no `metrics` and no `errors`. |
 | Disabled | Nothing is sent automatically. The banner does not return. |
 
 Who decides:
@@ -105,7 +105,7 @@ zeros.
 
 | Field | Meaning |
 | --- | --- |
-| `consent_level`, `consent_version` | `1` (usage metadata) or `2` (install count only), and the consent policy version (currently `1`) |
+| `consent_level`, `consent_version` | `1` (install count only) or `2` (usage metadata), and the consent policy version (currently `1`) |
 | `session_id` | Random identifier for this server process. It changes on every restart. |
 | `environment` | `self-hosted` or `hosted`, from `TILLER_MODE` |
 | `deployment` | Deployment method when known: the Docker image sets `docker` |

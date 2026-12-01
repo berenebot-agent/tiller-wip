@@ -3730,7 +3730,7 @@ async function refreshTelemetryBanner(scope) {
   catch { banner.hidden = true; }
 }
 function telemetryStatusLabel(st) {
-  if (st.reporting) return [st.level === 2 ? 'Install count only' : 'Usage metadata', 'badge-good'];
+  if (st.reporting) return [st.level === 1 ? 'Install count only' : 'Usage metadata', 'badge-good'];
   if (st.state === 'enabled') return ['Enabled, not reporting', 'badge-warn'];
   if (st.unsaved) return ['Disabled — not saved yet', 'badge-warn'];
   if (st.state === 'disabled') return ['Disabled', 'badge-neutral'];
@@ -3769,8 +3769,8 @@ function renderTelemetryPanel(scope, view) {
       </dl>
       <p class="form-error" data-telemetry-action-error role="alert"></p>
       <div class="setting-actions telemetry-actions">
-        <button class="btn btn-primary" type="button" data-telemetry-consent="count"${(enabled && st.level === 2) || !st.available ? ' disabled' : ''}>Count my install</button>
-        <button class="btn btn-primary" type="button" data-telemetry-consent="metadata"${(enabled && st.level !== 2) || !st.available ? ' disabled' : ''}>Share usage metadata</button>
+        <button class="btn btn-primary" type="button" data-telemetry-consent="count"${(enabled && st.level === 1) || !st.available ? ' disabled' : ''}>Count my install</button>
+        <button class="btn btn-primary" type="button" data-telemetry-consent="metadata"${(enabled && st.level !== 1) || !st.available ? ' disabled' : ''}>Share usage metadata</button>
         <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
       </div>
     </article>

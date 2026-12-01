@@ -68,7 +68,7 @@ test('Privacy & Telemetry settings disclose the catalogue and a local preview', 
     await expect(panel.locator('.telemetry-catalog')).toContainText(field);
   }
   const preview = panel.locator('[data-telemetry-preview]');
-  await expect(preview).toContainText('"consent_level": 1');
+  await expect(preview).toContainText('"consent_level": 2');
   await expect(preview).toContainText('"session_id": "00000000000000000000000000000000"');
   await expect(preview).toContainText('"requests_total"');
   await expect(panel.getByRole('button', { name: 'Count my install' })).toBeVisible();
