@@ -1298,6 +1298,9 @@ func translateNonstreamResponse(body []byte, incoming, target providers.Protocol
 	chat := responseToChat(source, target, model)
 	switch incoming {
 	case providers.ProtocolChat:
+		if target != providers.ProtocolChat {
+			flattenChatResponseContent(chat)
+		}
 		return json.Marshal(chat)
 	case providers.ProtocolMessages:
 		return json.Marshal(chatResponseToMessages(chat, model))
@@ -1810,6 +1813,29 @@ func writeNonstreamAsSSE(w io.Writer, incoming providers.Protocol, model string,
 	emit(canonicalDelta{Kind: "finish", Finish: finish})
 	state.completed = true
 	writeStreamDone(w, incoming, state)
+}
+
+// flattenChatResponseContent rewrites the translated choice message's content
+// from the internal part-array form to the string a Chat Completions response
+// must carry (null when only tool calls were returned). Strict clients such as
+// litellm/pydantic reject a parts array in a response.
+func flattenChatResponseContent(chat map[string]any) {
+	for _, rawChoice := range asSlice(chat["choices"]) {
+		choice, _ := rawChoice.(map[string]any)
+		message, _ := choice["message"].(map[string]any)
+		if message == nil {
+			continue
+		}
+		if _, isString := message["content"].(string); isString {
+			continue
+		}
+		text := messageText(message["content"])
+		if text == "" && len(asSlice(message["tool_calls"])) > 0 {
+			message["content"] = nil
+		} else {
+			message["content"] = text
+		}
+	}
 }
 
 // messageText flattens a Chat message content value (string or content-part
