@@ -94,6 +94,7 @@ test('Privacy & Telemetry settings disclose the catalogue and a local preview', 
   await expect(preview).toContainText('"session_id": "00000000000000000000000000000000"');
   await expect(preview).toContainText('"requests_total"');
   await expect(panel.getByRole('button', { name: 'Count my install' })).toBeVisible();
+  await panel.getByText('Withdrawing consent and privacy policies', { exact: true }).click();
   await expect(panel.getByRole('link', { name: 'QuollCall privacy and retention' })).toBeVisible();
 });
 

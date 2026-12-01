@@ -166,9 +166,10 @@ test('activity records real inference: success, upstream failure, and ordered fa
   await page.locator('#done-activity').click();
 
   // The previously rendered global view remains mounted when Clients is shown.
-  const globalDetail = page.locator(`#global-activity-body [data-activity-row="${failure.id}"] .activity-error-box`);
+  const globalDetail = page.locator(`#global-activity-body [data-activity-row="${failure.id}"] .attempt-failed`);
   await globalDetail.dispatchEvent('click');
-  await expect(page.locator('#error-body')).toContainText('HTTP status: 500');
+  await expect(page.locator('#error-title')).toContainText('HTTP 500');
+  await expect(page.locator('#error-body')).toContainText('Request error:');
   await page.locator('#done-error').click();
 });
 
@@ -386,18 +387,18 @@ test('activity renders every failure as a clickable error box, not bare text', a
   // No failure may fall back to the old bare red text span.
   await expect(page.locator('#global-activity-body .error-text')).toHaveCount(0);
 
-  // Ordered fallback: the attempt chain renders *and* the request-level failure
-  // keeps its own red box (previously it was silently dropped). Rows are keyed
-  // by request-id, not row text — both stub rows carry the same client name.
+  // Ordered fallback: the request error is included in the failed attempt,
+  // without a duplicate box. Both stub rows carry the same client name.
   const fallbackCells = page.locator('#global-activity-body tr').filter({ has: page.locator('[data-activity-resolved="errbox-fallback"]') });
   await expect(fallbackCells).toHaveCount(1);
-  // The two attempt rows plus the request-level error box (also an .activity-attempt).
-  await expect(fallbackCells.locator('.activity-attempt')).toHaveCount(3);
-  const fallbackBox = fallbackCells.locator('.activity-error-box');
+  await expect(fallbackCells.locator('.activity-attempt')).toHaveCount(2);
+  const fallbackBox = fallbackCells.locator('.attempt-failed');
   await expect(fallbackBox).toHaveCount(1);
-  await expect(fallbackBox.locator('.model-id')).toHaveText('fixture-provider/mock-model-b');
-  await expect(fallbackBox.locator('.attempt-error-summary')).toHaveText('Upstream returned an error');
-  await expect(fallbackBox.locator('.attempt-status')).toHaveText('failed');
+  await expect(fallbackBox.locator('code')).toHaveText('fixture-provider/mock-model-a');
+  await expect(fallbackBox.locator('.attempt-status')).toHaveText('HTTP 500');
+  await fallbackBox.click();
+  await expect(page.locator('#error-body')).toContainText('Request error: Upstream returned an error');
+  await page.locator('#done-error').click();
 
   // Pre-attempt failure: no target resolved, so the box names the requested
   // model and carries the human summary for the class.
