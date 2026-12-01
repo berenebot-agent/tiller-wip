@@ -16,12 +16,13 @@ a stable `1.0`.
   keys, model names or tenant data. The page lists every field and previews the
   next report. `DO_NOT_TRACK=1` forces it off. See `docs/TELEMETRY.md`.
 - Two telemetry consent modes: **Count my install** (a random install ID, app
-  version and basic platform details; no metrics or error counts) or **Share
-  usage metadata** (the full set), with **Keep Data Sharing Disabled** as a text
-  link in the banner.
-- The Feedback page gains a Send feedback form (general, feature request, bug)
-  relayed by the server; it works with telemetry off and never enables it.
-  Email and GitHub options remain.
+  version and basic platform details, with no metrics or error counts) or
+  **Share usage metadata** (the full set). The banner offers both choices and
+  **Dismiss for now**. Telemetry settings also let you keep sharing disabled.
+- The Feedback dialog includes email and GitHub links and a server-relayed
+  submission form for general feedback, feature requests and bug reports.
+  Successful submissions show a confirmation, and closing returns to the
+  current tab. Feedback works with telemetry off.
 - Dependencies: adding the QuollCall SDK (v0.1.0-rc2) raises `modernc.org/sqlite`
   to v1.63.0 and `golang.org/x/crypto` to v0.59.0 with their transitive set.
 

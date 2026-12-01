@@ -394,7 +394,7 @@ function showBootSkeleton() { const boot = $('#boot-shell'); if (boot) boot.hidd
 function setSessionHint(on) { try { if (on) localStorage.setItem(UI_SESSION_HINT, '1'); else localStorage.removeItem(UI_SESSION_HINT); } catch { /* storage unavailable */ } }
 function sessionHint() { try { return localStorage.getItem(UI_SESSION_HINT) === '1'; } catch { return false; } }
 function isPlatformRoute(path = location.pathname) { return path === '/platform' || path === '/platform/'; }
-function showLogin() { hideBoot(); $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#login-shell').hidden = false; state.csrf = ''; setSessionHint(false); const platform = runtimeMode === 'hosted' && isPlatformRoute(); const setup = runtimeMode === 'local' && runtimeSetupRequired; authView(platform ? 'platform-login-form' : setup ? 'setup-form' : 'login-form'); const hash = platform || providerFromHash() ? location.hash : ''; history.replaceState(null, '', platform ? `/platform${hash}` : (runtimeMode === 'hosted' ? `/login${hash}` : `/${hash}`)); liveStop(); refreshAuthOptions(); }
+function showLogin() { hideBoot(); $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#login-shell').hidden = false; state.csrf = ''; setSessionHint(false); const platform = runtimeMode === 'hosted' && isPlatformRoute(); const setup = runtimeMode === 'local' && runtimeSetupRequired; authView(platform ? 'platform-login-form' : setup ? 'setup-form' : 'login-form'); const hash = platform || providerFromHash() ? location.hash : ''; history.replaceState(null, '', platform ? `/platform${hash}` : (runtimeMode === 'hosted' ? `/login${hash}` : `/${hash}`)); liveStop(); refreshAuthOptions(); }
 // refreshAuthOptions re-reads what the login card greys in or out (passkey and
 // Google sign-in, signup, Turnstile) and repaints it. The flags it refreshes
 // come from /api/runtime and /api/auth/options, which used to be fetched once in
@@ -442,10 +442,10 @@ function renderIdentity(session) {
   identity.disabled = !hosted;
   identity.title = hosted ? 'Account settings' : '';
 }
-function showApp(session) { hideBoot(); state.csrf = session.csrf_token; setSessionHint(true); renderIdentity(session); $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#app').hidden = false; $('#app-footer').hidden = runtimeMode !== 'hosted'; if (providerFromHash()) { history.replaceState(history.state, '', '/' + location.hash); state.view = 'providers'; } liveStart(); navigate(state.view, { fromLocation: true }); if (runtimeMode === 'hosted') { renderFooterFeedback(); refreshWizardButton(true); loadPlanSnapshot(); } else { refreshTelemetryBanner('local'); if (runtimeWizardEnabled) refreshWizardButton(true); } }
+function showApp(session) { hideBoot(); state.csrf = session.csrf_token; setSessionHint(true); renderIdentity(session); $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#app').hidden = false; $('#app-footer').hidden = runtimeMode !== 'hosted'; if (providerFromHash()) { history.replaceState(history.state, '', '/' + location.hash); state.view = 'providers'; } liveStart(); navigate(state.view, { fromLocation: true }); if (runtimeMode === 'hosted') { renderFooterFeedback(); refreshWizardButton(true); loadPlanSnapshot(); } else { refreshTelemetryBanner('local'); if (runtimeWizardEnabled) refreshWizardButton(true); } }
 function showAccountDeleteConfirmation({ email, google, passkey = false }) {
   hideBoot();
-  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-google-link-shell').hidden = true;
+  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-google-link-shell').hidden = true;
   $('#account-delete-shell').hidden = false;
   $('#account-delete-confirm-form').hidden = false;
   $('#account-delete-confirm-email').value = '';
@@ -468,7 +468,7 @@ let pendingGoogleLinkSession = null;
 function showGoogleLinkPrompt(session) {
   pendingGoogleLinkSession = session;
   hideBoot();
-  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true;
+  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-delete-shell').hidden = true;
   $('#account-google-link-shell').hidden = false;
   $('#account-google-link-error').textContent = '';
   const button = $('#account-google-link-confirm');
@@ -3684,25 +3684,47 @@ function renderQuotaProvider(snap) {
   return `<div class="plan-row quota-row"><span class="plan-label">${plan}</span><span class="quota-windows">${windows}</span></div>`;
 }
 
-// showFeedback opens the full-width feedback panel inviting users to email us
-// while Tiller Router is in active development.
-function showFeedback() {
-  $('#login-shell').hidden = true; $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
-  $('#feedback-shell').hidden = false;
-  $('#feedback-shell').scrollTop = 0;
-  loadFeedbackInfo();
+const feedbackDialog = $('#feedback-dialog');
+let feedbackInfoRequest;
+function showFeedback(event) {
+  if (feedbackDialog.open || feedbackSending) return;
+  const form = $('#feedback-form');
+  form.reset();
+  updateFeedbackCount();
+  form.hidden = true;
+  $('#feedback-error').textContent = '';
+  $('#feedback-status').textContent = '';
+  $('#feedback-loading').hidden = false;
+  $('#feedback-unavailable').hidden = true;
+  $('#feedback-compose').hidden = false;
+  $('#feedback-thanks').hidden = true;
+  $('#feedback-close').hidden = false;
+  event.currentTarget.focus();
+  feedbackDialog.showModal();
+  feedbackDialog.scrollTop = 0;
+  feedbackInfoRequest = new AbortController();
+  loadFeedbackInfo(feedbackInfoRequest.signal);
 }
-// The footer link is built in JS so the label stays in one place with the panel
-// copy. It opens the same feedback panel as the top-bar button.
+function closeFeedback() {
+  feedbackInfoRequest?.abort();
+  feedbackDialog.close();
+}
+function dismissFeedback() {
+  if (!feedbackSending) closeFeedback();
+}
 function renderFooterFeedback() {
-  $('#footer-feedback').innerHTML = '<button class="btn-link" id="open-feedback-footer" type="button">Feedback — tiller-router@hgolabs.com</button>';
+  $('#footer-feedback').innerHTML = '<button class="btn-link" id="open-feedback-footer" type="button" aria-haspopup="dialog">Feedback — tiller-router@hgolabs.com</button>';
   $('#open-feedback-footer').addEventListener('click', showFeedback);
 }
-// Feedback is reachable from the signed-in top bar and (hosted) footer, so
-// closing it returns to the app. showFeedback is never the entry point for an
-// unauthenticated visitor, so there is no login fallback to handle.
 $('#open-feedback').addEventListener('click', showFeedback);
-$('#feedback-back').addEventListener('click', () => closeFeedback());
+$('#open-feedback-mobile').addEventListener('click', showFeedback);
+$('#feedback-close').addEventListener('click', dismissFeedback);
+$('#feedback-cancel').addEventListener('click', dismissFeedback);
+$('#feedback-done').addEventListener('click', closeFeedback);
+feedbackDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  dismissFeedback();
+});
 
 // ---- Privacy & Telemetry (opt-in QuollCall installation telemetry) ----
 // One renderer serves the self-hosted Settings tab (installation admin) and
@@ -3786,7 +3808,7 @@ function renderTelemetryPanel(scope, view) {
       <h3>Preview of the next report</h3>
       ${preview ? `<p>Exactly the <code>data</code> object that would be sent now. Building it does not contact the collector, create an identity or compute a proof of work. The session identifier is shown as zeros, and the envelope fields above are added only at transmission.</p><pre class="telemetry-preview" data-telemetry-preview>${h(preview)}</pre>` : '<p>No preview is available.</p>'}
       <h3>Withdrawing consent</h3>
-      <p>Disabling telemetry takes effect immediately: it is saved, any report in progress is cancelled where possible, and no further automatic reports are sent. A report the collector already received cannot be recalled; submitted data expires under the collector's retention policy. Feedback sent from the Feedback page is separate and works whether telemetry is on or off.</p>
+      <p>Disabling telemetry takes effect immediately: it is saved, any report in progress is cancelled where possible, and no further automatic reports are sent. A report the collector already received cannot be recalled; submitted data expires under the collector's retention policy. Feedback sent through the Feedback form is separate and works whether telemetry is on or off.</p>
       <p><a href="${h(st.privacy_url)}" target="_blank" rel="noopener noreferrer">Tiller Router telemetry and privacy</a> · <a href="${h(st.retention_url)}" target="_blank" rel="noopener noreferrer">QuollCall privacy and retention</a></p>
     </article>`;
 }
@@ -3806,7 +3828,7 @@ async function setTelemetryConsent(scope, consent, source) {
   try {
     const view = await api(`${TELEMETRY_SCOPES[scope].api}/consent`, { method: 'POST', body: JSON.stringify({ consent }) });
     renderTelemetryBanner(scope, view.status);
-    (scope === 'platform' ? platformFlash : flash)(consent === 'disable' ? 'Telemetry disabled.' : 'Telemetry enabled. Thank you!');
+    if (consent === 'disable') (scope === 'platform' ? platformFlash : flash)('Telemetry disabled.');
   } catch (error) {
     if (error.data?.status) renderTelemetryBanner(scope, error.data.status);
     if (errorEl) errorEl.textContent = errorMessage(error, 'The telemetry choice could not be saved.');
@@ -3848,18 +3870,19 @@ function platformFlash(message) {
 // Submitted to this server (session + CSRF), which relays it to QuollCall.
 // The browser never contacts the collector. Feedback never changes telemetry.
 let feedbackSending = false;
-async function loadFeedbackInfo() {
+async function loadFeedbackInfo(signal) {
   const form = $('#feedback-form');
   try {
-    const info = await api('/api/admin/feedback');
+    const info = await api('/api/admin/feedback', { signal });
+    if (signal.aborted) return;
     const ctx = info.context || {};
     $('#feedback-context-preview').textContent = ['environment', 'platform', 'deployment'].filter(k => ctx[k]).map(k => `${k} ${ctx[k]}`).join(', ');
-    $('#feedback-disclosure').textContent = `Your feedback is sent by this Tiller Router server to QuollCall, the feedback service operated by ${info.operator || 'HGO Labs'}. It includes the application version (${info.version || 'unknown'}) and this installation's persistent pseudonymous identifier. It does not include usage statistics, logs or configuration, and it does not turn on telemetry. Your reply email is only sent if you enter one.`;
     form.hidden = !info.available;
     $('#feedback-unavailable').hidden = !!info.available;
   } catch {
-    form.hidden = true;
-    $('#feedback-unavailable').hidden = false;
+    if (!signal.aborted) $('#feedback-unavailable').hidden = false;
+  } finally {
+    if (!signal.aborted) $('#feedback-loading').hidden = true;
   }
 }
 function updateFeedbackCount() {
@@ -3875,6 +3898,8 @@ $('#feedback-form').addEventListener('submit', async event => {
   const values = new FormData(form);
   feedbackSending = true;
   $('#feedback-submit').disabled = true;
+  $('#feedback-close').disabled = true;
+  $('#feedback-cancel').disabled = true;
   $('#feedback-error').textContent = '';
   $('#feedback-status').textContent = 'Sending… The first message from an installation can take up to a minute.';
   try {
@@ -3882,9 +3907,11 @@ $('#feedback-form').addEventListener('submit', async event => {
       type: values.get('feedback_type'), subject: values.get('feedback_subject') || '', message: values.get('feedback_message') || '',
       reply_email: values.get('feedback_reply_email') || '', include_context: values.get('feedback_include_context') === '1',
     }) });
-    form.reset();
-    updateFeedbackCount();
-    $('#feedback-status').textContent = 'Thank you — your feedback was sent.';
+    if (!feedbackDialog.open) return;
+    $('#feedback-compose').hidden = true;
+    $('#feedback-close').hidden = true;
+    $('#feedback-thanks').hidden = false;
+    $('#feedback-done').focus();
   } catch (error) {
     // The form keeps everything typed so it can be sent again.
     $('#feedback-status').textContent = '';
@@ -3892,27 +3919,16 @@ $('#feedback-form').addEventListener('submit', async event => {
   } finally {
     feedbackSending = false;
     $('#feedback-submit').disabled = false;
+    $('#feedback-close').disabled = false;
+    $('#feedback-cancel').disabled = false;
   }
 });
-function closeFeedback() {
-  $('#feedback-shell').hidden = true;
-  $('#app').hidden = false;
-}
-$('#feedback-cancel').addEventListener('click', () => {
-  if (feedbackSending) return;
-  $('#feedback-form').reset();
-  updateFeedbackCount();
-  $('#feedback-error').textContent = '';
-  $('#feedback-status').textContent = '';
-  closeFeedback();
-});
-
 // showLegalDocument renders a published legal document in the full-width legal
 // shell. Bodies are plain text (no rich rendering), so they are inserted as
 // textContent with preserved whitespace to avoid any injection path.
 async function showLegalDocument(slug) {
   $('#login-shell').hidden = true; $('#app').hidden = true; $('#platform-shell').hidden = true;
-  $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
+  closeFeedback(); $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
   $('#legal-shell').hidden = false;
   $('#legal-shell').scrollTop = 0;
   const body = $('#legal-body');

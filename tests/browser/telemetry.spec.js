@@ -11,7 +11,12 @@ const undecided = {
   interval_hours: 24, environment: 'self-hosted', platform: 'linux/amd64', version: 'dev', policy_version: 1,
 };
 
-test('consent banner offers two sharing buttons, a disable link and can be dismissed for the session', async ({ page }) => {
+test('consent banner offers two sharing buttons and can be dismissed for the session', async ({ page }) => {
+  let consentWrites = 0;
+  await page.route('**/api/admin/telemetry/consent', route => {
+    consentWrites++;
+    return route.fulfill({ json: { status: undecided } });
+  });
   await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: undecided } }));
   await openAdmin(page);
   const banner = page.locator('[data-telemetry-banner="local"]');
@@ -20,36 +25,54 @@ test('consent banner offers two sharing buttons, a disable link and can be dismi
   await expect(banner).toContainText('never include prompts, completions, API keys, request contents or personal account information');
   const count = banner.getByRole('button', { name: 'Count my install' });
   const metadata = banner.getByRole('button', { name: 'Share usage metadata' });
-  const decline = banner.getByRole('button', { name: 'Keep Data Sharing Disabled' });
   await expect(count).toBeVisible();
   await expect(metadata).toBeVisible();
-  await expect(decline).toBeVisible();
-  // The two sharing choices have equal prominence; declining is a text link.
+  await expect(banner.locator('.telemetry-banner-actions .btn')).toHaveCount(2);
   expect(await count.getAttribute('class')).toBe(await metadata.getAttribute('class'));
-  expect(await decline.getAttribute('class')).toContain('btn-link');
-  await expect(banner.getByRole('link', { name: 'View collected data' })).toBeVisible();
+  await expect(banner.locator('.telemetry-banner-text').getByRole('link', { name: 'View collected data' })).toBeVisible();
 
-  await banner.getByRole('button', { name: 'Dismiss for now' }).click();
+  const dismiss = banner.getByRole('button', { name: 'Dismiss for now' });
+  await expect(dismiss).toHaveClass('btn-link');
+  await dismiss.click();
   await expect(banner).toBeHidden();
   await page.reload();
   await expect(page.locator('#app')).toBeVisible();
   await expect(banner).toBeHidden();
+  expect(consentWrites).toBe(0);
 });
 
-test('Keep Data Sharing Disabled records the decision on the server and hides the banner', async ({ page }) => {
+test('Keep disabled in telemetry settings records the decision on the server', async ({ page }) => {
   let shown = true;
   await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: { ...undecided, show_banner: shown } } }));
   await openAdmin(page);
   const banner = page.locator('[data-telemetry-banner="local"]');
   await expect(banner).toBeVisible();
+  await banner.getByRole('link', { name: 'View collected data' }).click();
+  const settings = page.locator('#settings-panel-privacy');
+  await expect(settings).toBeVisible();
   const consent = page.waitForResponse(r => r.url().endsWith('/api/admin/telemetry/consent') && r.request().method() === 'POST');
   shown = false;
-  await banner.getByRole('button', { name: 'Keep Data Sharing Disabled' }).click();
+  await settings.getByRole('button', { name: 'Keep disabled' }).click();
   const response = await consent;
   expect(response.status()).toBe(200);
   expect((await response.json()).status.state).toBe('disabled');
   await expect(banner).toBeHidden();
 });
+
+for (const [label, consent, level] of [['Count my install', 'count', 1], ['Share usage metadata', 'metadata', 2]]) {
+  test(`${label} saves consent and hides the banner quietly`, async ({ page }) => {
+    await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: undecided } }));
+    await page.route('**/api/admin/telemetry/consent', route => {
+      expect(route.request().postDataJSON()).toEqual({ consent });
+      return route.fulfill({ json: { status: { ...undecided, state: 'enabled', level, show_banner: false } } });
+    });
+    await openAdmin(page);
+    const banner = page.locator('[data-telemetry-banner="local"]');
+    await banner.getByRole('button', { name: label }).click();
+    await expect(banner).toBeHidden();
+    await expect(page.locator('#flash')).toBeHidden();
+  });
+}
 
 test('Privacy & Telemetry settings disclose the catalogue and a local preview', async ({ page }) => {
   await openAdmin(page);
@@ -77,15 +100,23 @@ test('Privacy & Telemetry settings disclose the catalogue and a local preview', 
 
 test('feedback form keeps the message on failure and blocks duplicate submits', async ({ page }) => {
   await openAdmin(page);
-  await page.locator('#open-feedback').click();
+  await page.locator('a[data-view="settings"]').first().click();
+  await page.locator('[data-settings-tab="privacy"]').click();
+  const privacy = page.locator('#settings-panel-privacy');
+  await expect(privacy).toBeVisible();
+  const opener = page.locator('#open-feedback');
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Feedback' });
+  await expect(dialog).toBeVisible();
+  await expect(privacy).toBeVisible();
   const form = page.locator('#feedback-form');
   await expect(form).toBeVisible();
   await expect(form.locator('select[name="feedback_type"] option')).toHaveText(['General feedback', 'Feature request', 'Bug report']);
   await expect(page.locator('#feedback-context-preview')).toContainText('platform');
-  await expect(page.locator('#feedback-disclosure')).toContainText('persistent pseudonymous identifier');
+  await expect(dialog.getByRole('link', { name: 'What gets sent with feedback?' })).toHaveAttribute('href', /TELEMETRY\.md#feedback$/);
   await expect(form.locator('input[name="feedback_reply_email"]')).toHaveValue('');
-  // Email and GitHub options are kept.
-  await expect(page.locator('#feedback-shell')).toContainText('tiller-router@hgolabs.com');
+  await expect(dialog.getByRole('link', { name: 'email us' })).toHaveAttribute('href', 'mailto:tiller-router@hgolabs.com');
+  await expect(dialog.getByRole('link', { name: 'open an issue on GitHub' })).toBeVisible();
 
   await form.locator('select[name="feedback_type"]').selectOption('bug');
   await form.locator('input[name="feedback_subject"]').fill('Browser test');
@@ -115,15 +146,44 @@ test('feedback form keeps the message on failure and blocks duplicate submits', 
   await submit.click();
   await expect(submit).toBeDisabled();
   await expect(page.locator('#feedback-status')).toContainText('Sending');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
   await submit.click({ force: true }).catch(() => {});
   release();
-  await expect(page.locator('#feedback-status')).toContainText('your feedback was sent');
+  await expect(dialog.getByRole('status')).toHaveText('Thanks, your feedback was sent.');
+  await expect(form).toBeHidden();
   expect(posts).toBe(1);
   expect(sent).toEqual({ type: 'bug', subject: 'Browser test', message: 'Something broke', reply_email: '', include_context: false });
-  await expect(form.locator('textarea[name="feedback_message"]')).toHaveValue('');
-  await expect(submit).toBeEnabled();
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await expect(close).toBeFocused();
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+  await expect(privacy).toBeVisible();
+  await expect(page).toHaveURL(/#settings\/privacy$/);
 
-  await form.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.locator('#feedback-shell')).toBeHidden();
-  await expect(page.locator('#app')).toBeVisible();
+  await opener.click();
+  await expect(form).toBeVisible();
+  await expect(form.locator('textarea[name="feedback_message"]')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
+test('phone users can open and close feedback from Settings', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await openAdmin(page);
+  await page.locator('.nav-quick a[data-view="settings"]').click();
+  const opener = page.locator('#open-feedback-mobile');
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Feedback' });
+  await expect(dialog.getByRole('button', { name: 'Submit feedback' })).toBeVisible();
+  const bounds = await dialog.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(720);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+  await expect(page).toHaveURL(/#settings$/);
 });

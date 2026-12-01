@@ -37,10 +37,9 @@ Who decides:
 - Management API tokens cannot read or change telemetry: the endpoints accept
   the administrator's browser session (with its CSRF token) only.
 - The banner offers two buttons, **Count my install** and **Share usage
-  metadata**; **Keep Data Sharing Disabled** is a text link. It also has a
-  **View collected data** link and **Dismiss for now**. Dismissing
-  records nothing and leaves telemetry off; the banner is hidden for that
-  browser session only.
+  metadata**. **View collected data** opens telemetry settings, where you can
+  also save the choice to keep telemetry disabled. **Dismiss for now** hides
+  the banner for the browser session and records no consent decision.
 - The decision is stored in `<TILLER_DATA_DIR>/telemetry-consent.json`, not in
   the database, tenant settings or the browser, so it survives restarts,
   browser changes and ordinary upgrades. A decline is never asked again.
@@ -227,9 +226,10 @@ by the collector. Database backups do not include it.
 
 ## Feedback
 
-The **Feedback** button in the console header (and the hosted footer link)
-keeps the email and GitHub options and adds a **Send feedback** form,
-available to every signed-in console user, including hosted tenants:
+The **Feedback** button in the console header (in **Settings** on phones)
+and the hosted footer link open a dialog with email and GitHub links and a
+**Submit feedback** form. Every signed-in console user can use it, including
+hosted tenants:
 
 - Category: General feedback, Feature request or Bug report (`general`,
   `feature_request`, `bug`)
@@ -251,10 +251,11 @@ or disabled, **does not enable telemetry**, runs no metric provider and
 attaches no usage statistics, logs, files or configuration. Submissions are
 limited to 5 per person per hour (keyed by the signed-in user, not the
 account, so switching accounts does not reset it), and the SDK allows at most
-4 in flight at once. If delivery cannot be confirmed (for example the
-connection drops), the form keeps your message and warns that it may already
-have been received before you send it again. Feedback messages and reply
-addresses are never logged.
+4 in flight at once. A successful send replaces the form with a confirmation.
+Closing the dialog returns to the same console tab. If delivery cannot be
+confirmed, for example because the connection drops, the form keeps your
+message and warns that it may already have been received before you send it
+again. Feedback messages and reply addresses are never logged.
 
 ## Retention
 
