@@ -753,6 +753,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 		// monthly rejection releases its ticket before returning, so a rejected
 		// request writes no Activity row and consumes no monthly slot.
 		if !quotaRejected {
+			s.recordRequestTelemetry(row, route)
 			s.writeLog(context.Background(), row)
 		}
 		if quotaRejected {

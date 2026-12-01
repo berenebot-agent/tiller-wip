@@ -22,6 +22,7 @@ import (
 	"github.com/tiller-router/tiller-router/internal/privdrop"
 	"github.com/tiller-router/tiller-router/internal/server"
 	"github.com/tiller-router/tiller-router/internal/store"
+	"github.com/tiller-router/tiller-router/internal/telemetry"
 	buildversion "github.com/tiller-router/tiller-router/internal/version"
 )
 
@@ -147,10 +148,36 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	// default resolver. Hosted transports still validate every resolved address.
 	net.DefaultResolver = dnsfallback.New(cfg.DNSFallbackServers)
 	logger.Info("DNS fallback configured", "servers", cfg.DNSFallbackServers)
-	app, err := server.New(cfg, db, logger, server.WithSecretCipher(cipher))
+	// Opt-in QuollCall telemetry and feedback (docs/TELEMETRY.md). It never
+	// blocks startup: with no recorded consent it does no network, identity,
+	// proof or metric work, and a configuration error only disables it.
+	environment := telemetry.EnvironmentSelfHosted
+	if cfg.Mode == config.ModeHosted {
+		environment = telemetry.EnvironmentHosted
+	}
+	gaugeStore := store.New(db.SQL)
+	tm := telemetry.New(telemetry.Options{
+		DataDir:     cfg.DataDir,
+		Version:     telemetry.ReportedVersion(buildversion.Version, buildversion.Commit),
+		Environment: environment,
+		Deployment:  cfg.TelemetryDeployment,
+		Gauges: func(ctx context.Context) (map[string]any, error) {
+			g, err := gaugeStore.TelemetryGauges(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return g.Map(), nil
+		},
+		Log: logger,
+	})
+	app, err := server.New(cfg, db, logger, server.WithSecretCipher(cipher), server.WithTelemetry(tm))
 	if err != nil {
 		return err
 	}
+	tm.Start()
+	// Stop is idempotent; shutdown below also stops it before closing the
+	// database, since the reporting worker may be reading gauges.
+	defer tm.Stop()
 	runCtx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	app.StartBackground(runCtx)
@@ -199,6 +226,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stopCancel()
 		stopErr := app.StopBackground(stopCtx)
+		tm.Stop()
 		closeErr := db.Close()
 		if shutdownErr != nil {
 			return shutdownErr
