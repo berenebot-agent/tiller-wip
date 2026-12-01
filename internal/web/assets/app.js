@@ -3841,7 +3841,6 @@ async function setTelemetryConsent(scope, consent, source) {
   try {
     const view = await api(`${TELEMETRY_SCOPES[scope].api}/consent`, { method: 'POST', body: JSON.stringify({ consent }) });
     renderTelemetryBanner(scope, view.status);
-    if (consent === 'disable') (scope === 'platform' ? platformFlash : flash)('Telemetry disabled.');
   } catch (error) {
     if (error.data?.status) renderTelemetryBanner(scope, error.data.status);
     const message = errorMessage(error, 'The telemetry choice could not be saved.');
@@ -3866,14 +3865,6 @@ document.addEventListener('click', event => {
   const scope = holder.dataset.telemetryBanner || holder.dataset.telemetryScope || (holder.id === 'platform-telemetry-panel' ? 'platform' : 'local');
   setTelemetryConsent(scope, consent.dataset.telemetryConsent, consent);
 });
-function platformFlash(message) {
-  const el = $('#platform-flash');
-  if (!el) return;
-  el.textContent = message; el.hidden = false;
-  clearTimeout(platformFlash.timer);
-  platformFlash.timer = setTimeout(() => { el.hidden = true; }, 4000);
-}
-
 // ---- Feedback form ----
 // Submitted to this server (session + CSRF), which relays it to QuollCall.
 // The browser never contacts the collector. Feedback never changes telemetry.
