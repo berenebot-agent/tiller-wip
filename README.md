@@ -146,9 +146,6 @@ Notes:
         restart: unless-stopped
     ```
 
-   `:latest` tracks the newest stable release. To pin a version use `:0.1.0`
-   (exact) or `:0.1` (newest `0.1.x` patch). To follow prereleases use `:beta`.
-
 3. **Start Tiller:**
 
    ```bash
