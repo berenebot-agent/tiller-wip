@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +86,15 @@ func waitMetric(t *testing.T, app *Server, name string, want uint64) (map[string
 	}
 }
 
+func assertCounts(t *testing.T, label string, got map[string]any, want map[string]uint64) {
+	t.Helper()
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s = %v, want %d", label, k, got[k], v)
+		}
+	}
+}
+
 func modelsHandler(model string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
@@ -99,18 +109,13 @@ func modelsHandler(model string, next http.HandlerFunc) http.HandlerFunc {
 // attempts, fallbacks or streamed chunks.
 func TestTelemetryCountsLogicalRequestsNotAttempts(t *testing.T) {
 	t.Parallel()
-	var mu sync.Mutex
-	upstreamCalls := 0
+	var upstreamCalls atomic.Int64
 	failA := modelsHandler("model-a", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		upstreamCalls++
-		mu.Unlock()
+		upstreamCalls.Add(1)
 		http.Error(w, `{"error":{"message":"slow down"}}`, http.StatusTooManyRequests)
 	})
 	okB := modelsHandler("model-b", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		upstreamCalls++
-		mu.Unlock()
+		upstreamCalls.Add(1)
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if stream, _ := body["stream"].(bool); stream {
@@ -133,12 +138,7 @@ func TestTelemetryCountsLogicalRequestsNotAttempts(t *testing.T) {
 		t.Fatalf("first request = %d", resp.StatusCode)
 	}
 	metrics, errs := waitMetric(t, app, "requests_total", 1)
-	want := map[string]uint64{"requests_total": 1, "requests_successful": 1, "requests_failed": 0, "fallback_requests_total": 1, "fallback_successful_total": 1, "provider_attempts_total": 2}
-	for k, v := range want {
-		if metrics[k] != v {
-			t.Errorf("after fallback request: %s = %v, want %d", k, metrics[k], v)
-		}
-	}
+	assertCounts(t, "after fallback request", metrics, map[string]uint64{"requests_total": 1, "requests_successful": 1, "requests_failed": 0, "fallback_requests_total": 1, "fallback_successful_total": 1, "provider_attempts_total": 2})
 	if errs["provider_rate_limited"] != 1 || errs["all_providers_failed"] != 0 {
 		t.Errorf("errors = %v", errs)
 	}
@@ -150,16 +150,8 @@ func TestTelemetryCountsLogicalRequestsNotAttempts(t *testing.T) {
 		t.Fatalf("stream request = %d %s", resp.StatusCode, body)
 	}
 	metrics, _ = waitMetric(t, app, "requests_total", 2)
-	want = map[string]uint64{"requests_total": 2, "requests_successful": 2, "fallback_requests_total": 2, "fallback_successful_total": 2, "provider_attempts_total": 3}
-	for k, v := range want {
-		if metrics[k] != v {
-			t.Errorf("after streamed request: %s = %v, want %d", k, metrics[k], v)
-		}
-	}
-	mu.Lock()
-	calls := upstreamCalls
-	mu.Unlock()
-	if calls != 3 {
+	assertCounts(t, "after streamed request", metrics, map[string]uint64{"requests_total": 2, "requests_successful": 2, "fallback_requests_total": 2, "fallback_successful_total": 2, "provider_attempts_total": 3})
+	if calls := upstreamCalls.Load(); calls != 3 {
 		t.Errorf("upstream calls = %d, want 3 (attempt counter must match)", calls)
 	}
 }
@@ -185,12 +177,7 @@ func TestTelemetryCountsAllProvidersFailed(t *testing.T) {
 		t.Fatalf("unknown model = %d", resp.StatusCode)
 	}
 	metrics, errs := waitMetric(t, app, "requests_total", 2)
-	want := map[string]uint64{"requests_total": 2, "requests_successful": 0, "requests_failed": 2, "fallback_requests_total": 1, "fallback_successful_total": 0, "provider_attempts_total": 2}
-	for k, v := range want {
-		if metrics[k] != v {
-			t.Errorf("%s = %v, want %d", k, metrics[k], v)
-		}
-	}
+	assertCounts(t, "all failed", metrics, map[string]uint64{"requests_total": 2, "requests_successful": 0, "requests_failed": 2, "fallback_requests_total": 1, "fallback_successful_total": 0, "provider_attempts_total": 2})
 	if errs["all_providers_failed"] != 1 || errs["provider_unavailable"] != 1 || errs["provider_authentication_failed"] != 1 {
 		t.Errorf("errors = %v", errs)
 	}

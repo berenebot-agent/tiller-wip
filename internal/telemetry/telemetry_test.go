@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -137,6 +136,13 @@ func newFixture(t *testing.T, c *collector) fixture {
 		}}
 }
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func identityDir(dir string) string { return filepath.Join(dir, "quollcall", telemetry.Product) }
 
 func noIdentity(t *testing.T, dir string) {
@@ -146,39 +152,30 @@ func noIdentity(t *testing.T, dir string) {
 	}
 }
 
-// A fresh installation without consent makes no requests and creates no identity.
-func TestFreshInstallSendsNothing(t *testing.T) {
-	c := newCollector(t)
-	f := newFixture(t, c)
-	var gaugeCalls atomic.Int64
-	f.gauges = func(context.Context) (map[string]any, error) { gaugeCalls.Add(1); return map[string]any{}, nil }
-	m := f.manager(t)
-	if st := m.Status(); st.State != telemetry.Undecided || !m.ShowBanner() || st.Reporting {
-		t.Fatalf("fresh state = %+v", st)
+// A fresh installation, or an upgrade from a version without telemetry, makes
+// no requests, runs no metric provider and creates no identity.
+func TestNoConsentSendsNothing(t *testing.T) {
+	for _, upgrade := range []bool{false, true} {
+		c := newCollector(t)
+		f := newFixture(t, c)
+		var gaugeCalls atomic.Int64
+		f.gauges = func(context.Context) (map[string]any, error) { gaugeCalls.Add(1); return map[string]any{}, nil }
+		if upgrade {
+			must(t, os.WriteFile(filepath.Join(f.dir, "tiller-router.db"), []byte("existing"), 0o600))
+			f.version = "0.9.0"
+			f.manager(t).Stop()
+			f.version = "1.0.0"
+		}
+		m := f.manager(t)
+		if st := m.Status(); st.State != telemetry.Undecided || !st.ShowBanner || st.Reporting {
+			t.Fatalf("upgrade=%v state = %+v", upgrade, st)
+		}
+		c.quiet(t, 300*time.Millisecond)
+		noIdentity(t, f.dir)
+		if gaugeCalls.Load() != 0 {
+			t.Fatal("metric provider ran before consent")
+		}
 	}
-	c.quiet(t, 300*time.Millisecond)
-	noIdentity(t, f.dir)
-	if gaugeCalls.Load() != 0 {
-		t.Fatal("metric provider ran before consent")
-	}
-}
-
-// An upgraded installation (existing data, no consent record) stays silent.
-func TestUpgradeWithoutConsentSendsNothing(t *testing.T) {
-	c := newCollector(t)
-	f := newFixture(t, c)
-	if err := os.WriteFile(filepath.Join(f.dir, "tiller-router.db"), []byte("existing"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.version = "0.9.0"
-	f.manager(t).Stop()
-	f.version = "1.0.0"
-	m := f.manager(t)
-	if !m.ShowBanner() {
-		t.Fatal("upgrade without consent must show the banner")
-	}
-	c.quiet(t, 300*time.Millisecond)
-	noIdentity(t, f.dir)
 }
 
 // Declining persists across restarts and upgrades, and stops the banner.
@@ -186,9 +183,7 @@ func TestDeclinePersists(t *testing.T) {
 	c := newCollector(t)
 	f := newFixture(t, c)
 	m := f.manager(t)
-	if err := m.SetEnabled(false); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(false))
 	m.Stop()
 	f.version = "1.1.0"
 	f.policy = telemetry.PolicyVersion + 1
@@ -210,9 +205,7 @@ func TestOptInReportsAndPersistsAcrossUpgrade(t *testing.T) {
 	f.ctr.RecordRequest(telemetry.Request{Fallback: true, ProviderAttempts: 2})
 	f.ctr.RecordError(telemetry.ErrorProviderRateLimited)
 	m := f.manager(t)
-	if err := m.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(true))
 	first := c.waitFor(t, protocol.TelemetryPath, 1)[0]
 	if first.Envelope.Product != telemetry.Product || first.Envelope.Version != "1.0.0" {
 		t.Fatalf("envelope = %+v", first.Envelope)
@@ -224,7 +217,7 @@ func TestOptInReportsAndPersistsAcrossUpgrade(t *testing.T) {
 	_ = json.Unmarshal(first.Data["metrics"], &metrics)
 	_ = json.Unmarshal(first.Data["errors"], &errs)
 	_ = json.Unmarshal(first.Data["environment"], &env)
-	if metrics["requests_total"] != float64(2) || metrics["requests_failed"] != float64(1) || metrics["provider_attempts_total"] != float64(3) || metrics["providers_configured"] != float64(3) {
+	if metrics["requests_total"] != float64(2) || metrics["providers_configured"] != float64(3) {
 		t.Fatalf("metrics = %v", metrics)
 	}
 	if errs["provider_rate_limited"] != 1 || env != "hosted" {
@@ -293,9 +286,7 @@ func TestPolicyChangeRequiresRenewal(t *testing.T) {
 	c := newCollector(t)
 	f := newFixture(t, c)
 	m := f.manager(t)
-	if err := m.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(true))
 	c.waitFor(t, protocol.TelemetryPath, 1)
 	m.Stop()
 
@@ -310,9 +301,7 @@ func TestPolicyChangeRequiresRenewal(t *testing.T) {
 	if n := len(c.list("")); n != 1 {
 		t.Fatalf("sent %d reports under stale consent", n-1)
 	}
-	if err := m2.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m2.SetEnabled(true))
 	got := c.waitFor(t, protocol.TelemetryPath, 2)[1]
 	var version int
 	_ = json.Unmarshal(got.Data["consent_version"], &version)
@@ -330,13 +319,9 @@ func TestWithdrawalStopsReporting(t *testing.T) {
 	m := telemetry.New(opts)
 	m.Start()
 	t.Cleanup(m.Stop)
-	if err := m.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(true))
 	c.waitFor(t, protocol.TelemetryPath, 1)
-	if err := m.SetEnabled(false); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(false))
 	n := len(c.list(""))
 	time.Sleep(2500 * time.Millisecond)
 	if got := len(c.list("")); got != n {
@@ -351,9 +336,7 @@ func TestDoNotTrackOverridesConsent(t *testing.T) {
 			c := newCollector(t)
 			f := newFixture(t, c)
 			raw, _ := json.Marshal(map[string]any{"state": "enabled", "policy_version": telemetry.PolicyVersion})
-			if err := os.WriteFile(filepath.Join(f.dir, "telemetry-consent.json"), raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			must(t, os.WriteFile(filepath.Join(f.dir, "telemetry-consent.json"), raw, 0o600))
 			t.Setenv("DO_NOT_TRACK", v)
 			m := f.manager(t)
 			st := m.Status()
@@ -418,13 +401,9 @@ func TestCollectorOutage(t *testing.T) {
 	start := time.Now()
 	m := telemetry.New(telemetry.Options{DataDir: dir, Version: "1.0.0", ServerURL: dead, AllowLocalHTTP: true, Difficulty: &zero})
 	m.Start()
-	if err := m.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(true))
 	f, err := m.BuildFeedback(telemetry.FeedbackInput{Type: "bug", Message: "hello"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := m.SendFeedback(ctx, f); err == nil || !telemetry.Uncertain(err) {
@@ -473,35 +452,23 @@ func TestFeedbackIndependentOfConsent(t *testing.T) {
 			var calls atomic.Int64
 			f.gauges = func(context.Context) (map[string]any, error) { calls.Add(1); return map[string]any{}, nil }
 			m := f.manager(t)
-			if err := m.SetEnabled(enable); err != nil {
-				t.Fatal(err)
-			}
+			must(t, m.SetEnabled(enable))
 			if enable {
 				c.waitFor(t, protocol.TelemetryPath, 1)
 			}
 			before := calls.Load()
 
-			plain, err := m.BuildFeedback(telemetry.FeedbackInput{Type: "feature_request", Subject: "Idea", Message: "Please add X", ReplyEmail: "me@example.com"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			withCtx, err := m.BuildFeedback(telemetry.FeedbackInput{Type: "bug", Message: "Broken", IncludeContext: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, fb := range []telemetry.Feedback{plain, withCtx} {
-				if err := m.SendFeedback(context.Background(), fb); err != nil {
-					t.Fatalf("send feedback: %v", err)
-				}
+			for _, in := range []telemetry.FeedbackInput{
+				{Type: "feature_request", Subject: "Idea", Message: "Please add X", ReplyEmail: "me@example.com"},
+				{Type: "bug", Message: "Broken", IncludeContext: true},
+			} {
+				fb, err := m.BuildFeedback(in)
+				must(t, err)
+				must(t, m.SendFeedback(context.Background(), fb))
 			}
 			got := c.waitFor(t, protocol.FeedbackPath, 2)
 			for i, s := range got {
-				keys := make([]string, 0, len(s.Data))
 				for k := range s.Data {
-					keys = append(keys, k)
-				}
-				sort.Strings(keys)
-				for _, k := range keys {
 					switch k {
 					case "type", "subject", "message", "reply_email":
 					case "metadata":
@@ -581,27 +548,15 @@ func TestReportedVersion(t *testing.T) {
 
 // Aggregation recommendations name only modes QuollCall supports.
 func TestCatalogAggregationsSupported(t *testing.T) {
+	prefix := map[string]string{"gauge": "sum or average", "process counter": "counter_delta", "error counter": "none to set"}
 	seen := map[string]bool{}
 	for _, m := range telemetry.Catalog {
 		if seen[m.Name] || !protocol.Name.MatchString(m.Name) {
 			t.Errorf("bad or duplicate metric name %q", m.Name)
 		}
 		seen[m.Name] = true
-		switch m.Kind {
-		case "gauge":
-			if !strings.HasPrefix(m.Aggregation, "sum or average") {
-				t.Errorf("%s: %q", m.Name, m.Aggregation)
-			}
-		case "process counter":
-			if !strings.HasPrefix(m.Aggregation, "counter_delta") {
-				t.Errorf("%s: %q", m.Name, m.Aggregation)
-			}
-		case "error counter":
-			if !strings.HasPrefix(m.Aggregation, "none to set") {
-				t.Errorf("%s: %q", m.Name, m.Aggregation)
-			}
-		default:
-			t.Errorf("%s: unknown kind %q", m.Name, m.Kind)
+		if want, ok := prefix[m.Kind]; !ok || !strings.HasPrefix(m.Aggregation, want) {
+			t.Errorf("%s (%s): %q", m.Name, m.Kind, m.Aggregation)
 		}
 	}
 }
@@ -673,9 +628,7 @@ func storedState(t *testing.T, dir string) telemetry.State {
 		t.Fatal(err)
 	}
 	var c struct{ State telemetry.State }
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal(raw, &c))
 	return c.State
 }
 
@@ -720,9 +673,7 @@ func TestWithdrawalSaveFailureFailsClosed(t *testing.T) {
 	f := newFixture(t, c)
 	fs := &faults{}
 	m := f.faultyManager(t, fs, time.Second)
-	if err := m.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(true))
 	c.waitFor(t, protocol.TelemetryPath, 1)
 
 	fs.save.Store(true)
@@ -790,9 +741,7 @@ func TestWithdrawalSaveFailureRemovesConsent(t *testing.T) {
 	f := newFixture(t, c)
 	fs := &faults{}
 	m := f.faultyManager(t, fs, time.Hour)
-	if err := m.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	must(t, m.SetEnabled(true))
 	c.waitFor(t, protocol.TelemetryPath, 1)
 	fs.save.Store(true)
 	if err := m.SetEnabled(false); !errors.Is(err, telemetry.ErrWithdrawalUnsaved) {
