@@ -3866,10 +3866,6 @@ document.addEventListener('click', event => {
   const scope = holder.dataset.telemetryBanner || holder.dataset.telemetryScope || (holder.id === 'platform-telemetry-panel' ? 'platform' : 'local');
   setTelemetryConsent(scope, consent.dataset.telemetryConsent, consent);
 });
-$$('[data-telemetry-view]').forEach(link => link.addEventListener('click', event => {
-  if (link.closest('[data-telemetry-banner="platform"]')) { event.preventDefault(); selectPlatformTab('telemetry'); return; }
-  event.preventDefault(); history.pushState(null, '', '#settings/privacy'); navigate('settings');
-}));
 function platformFlash(message) {
   const el = $('#platform-flash');
   if (!el) return;

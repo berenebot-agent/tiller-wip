@@ -30,7 +30,6 @@ test('consent banner offers two sharing buttons and saves a decision to decline'
   await expect(metadata).toBeVisible();
   await expect(banner.locator('.telemetry-banner-actions .btn')).toHaveCount(2);
   expect(await count.getAttribute('class')).toBe(await metadata.getAttribute('class'));
-  await expect(banner.locator('.telemetry-banner-text').getByRole('link', { name: 'View collected data' })).toBeVisible();
 
   await banner.getByRole('button', { name: 'Don’t share data' }).click();
   await expect(banner).toBeHidden();
@@ -46,7 +45,8 @@ test('Keep disabled in telemetry settings records the decision on the server', a
   await openAdmin(page);
   const banner = page.locator('[data-telemetry-banner="local"]');
   await expect(banner).toBeVisible();
-  await banner.getByRole('link', { name: 'View collected data' }).click();
+  await page.locator('a[data-view="settings"]').first().click();
+  await page.locator('[data-settings-tab="privacy"]').click();
   const settings = page.locator('#settings-panel-privacy');
   await expect(settings).toBeVisible();
   const consent = page.waitForResponse(r => r.url().endsWith('/api/admin/telemetry/consent') && r.request().method() === 'POST');
