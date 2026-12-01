@@ -3872,8 +3872,6 @@ async function loadFeedbackInfo(signal) {
   try {
     const info = await api('/api/admin/feedback', { signal });
     if (signal.aborted) return;
-    const ctx = info.context || {};
-    $('#feedback-context-preview').textContent = ['environment', 'platform', 'deployment'].filter(k => ctx[k]).map(k => `${k} ${ctx[k]}`).join(', ');
     form.hidden = !info.available;
     $('#feedback-unavailable').hidden = !!info.available;
   } catch {

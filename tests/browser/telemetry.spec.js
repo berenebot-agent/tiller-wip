@@ -111,7 +111,7 @@ test('feedback form keeps the message on failure and blocks duplicate submits', 
   const form = page.locator('#feedback-form');
   await expect(form).toBeVisible();
   await expect(form.locator('select[name="feedback_type"] option')).toHaveText(['General feedback', 'Feature request', 'Bug report']);
-  await expect(page.locator('#feedback-context-preview')).toContainText('platform');
+  await expect(form.getByLabel('Include basic technical information about your install - no personal or content')).toBeChecked();
   await expect(dialog.getByRole('link', { name: 'What gets sent with feedback?' })).toHaveAttribute('href', /TELEMETRY\.md#feedback$/);
   await expect(form.locator('input[name="feedback_reply_email"]')).toHaveValue('');
   await expect(dialog.getByRole('link', { name: 'email us' })).toHaveAttribute('href', 'mailto:tiller-router@hgolabs.com');
@@ -152,7 +152,7 @@ test('feedback form keeps the message on failure and blocks duplicate submits', 
   await expect(dialog.getByRole('status')).toHaveText('Thanks, your feedback was sent.');
   await expect(form).toBeHidden();
   expect(posts).toBe(1);
-  expect(sent).toEqual({ type: 'bug', subject: 'Browser test', message: 'Something broke', reply_email: '', include_context: false });
+  expect(sent).toEqual({ type: 'bug', subject: 'Browser test', message: 'Something broke', reply_email: '', include_context: true });
   const close = dialog.getByRole('button', { name: 'Close' });
   await expect(close).toBeFocused();
   await close.click();
