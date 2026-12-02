@@ -5498,7 +5498,10 @@ $('#platform-users-list').addEventListener('click', async event => {
         try {
           const begin = await api('/api/auth/passkey/begin', { method: 'POST', body: '{}' });
           const publicKey = prepGet(begin.options.publicKey || begin.options);
-          const cred = await navigator.credentials.get({ publicKey });
+          const cred = await navigator.credentials.get({ publicKey }).catch(error => {
+            if (error.name === 'NotAllowedError') throw new Error('Passkey sign-in was cancelled or timed out. Please try again.');
+            throw error;
+          });
           if (!cred) throw new Error('No credential returned.');
           const session = await postJSON('/api/auth/passkey/finish', credentialToJSON(cred), begin.challenge_token);
           if (session.pending_google_link) { showGoogleLinkPrompt(session); return; }
