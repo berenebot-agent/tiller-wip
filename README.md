@@ -27,7 +27,7 @@
 Tiller sits between your LLM clients and your upstream providers. Clients keep a stable **endpoint, API key and model name**. You change what sits behind it — a route change applies to new requests immediately. Regardless of what model the client requests, Tiller sends the request to your selected model and the client need know no difference. No restart, no CLI, no config editing. Steer a client key from the control panel by picking any real or virtual model:
 
 <p align="center">
-  <img src="assets/media/screenshots/instant-switch-models.png" width="840" alt="Instant model switch from the Tiller control panel">
+  <img src="assets/media/screenshots/instant-switch-models.png" alt="Choosing a model for a client route in the Tiller control panel">
 </p>
 
 > **Tiller does not try to choose the model for you. It gives you the tiller.**
@@ -37,6 +37,10 @@ Tiller sits between your LLM clients and your upstream providers. Clients keep a
 ## Client keys
 
 Two client key types cover the two ways tools talk to an LLM API:
+
+<p align="center">
+  <img src="assets/media/screenshots/client-dashboard.png" alt="Clients dashboard showing routes and usage for each client key">
+</p>
 
 ### Single — one key, one route
 
@@ -63,7 +67,7 @@ The client only knows `main/coding`. You can reorder or replace the targets with
 Configure the ordered target list in the control panel:
 
 <p align="center">
-  <img src="assets/media/screenshots/auto_fallback.png" width="420" alt="Editing a virtual model's ordered fallback list">
+  <img src="assets/media/screenshots/auto_fallback.png" alt="Editing an ordered fallback list for a virtual model">
 </p>
 
 **Ordered fallback:** if an upstream attempt fails before client-visible output begins, Tiller may try the next configured target — the order you configure is the order Tiller uses.
