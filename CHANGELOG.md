@@ -187,7 +187,7 @@ GitHub:
   are generated from the routes the server registers, so they cannot drift —
   catalogue-template routes, previously missing from the guide, are now listed.
   Hosted instances serve them too, with the hosted limits. New
-  `docs/management-api.md` is the GitHub-facing guide. The discovery field
+  `docs/MANAGEMENT-API.md` is the GitHub-facing guide. The discovery field
   `request_body_bytes` is renamed `admin_request_body_bytes` (it only describes
   admin JSON requests), and `offset_max` is added.
 - **Management API tokens in hosted mode.** Hosted customers can now create
@@ -294,7 +294,7 @@ GitHub:
   before consuming the state. Dormant for now (`claude.RedirectCallbackSupported`
   is false) but safe to enable.
 - **Provider-terms record ships with the source tree.**
-  `docs/provider_terms_review.md` is now under `repo/docs/`, matching the code
+  The [historical provider terms review](https://github.com/dellarb/tiller-router/blob/9a05820e04a76c9fbd492ee6399073abef375b39/docs/provider_terms_review.md) was moved under `repo/docs/`, matching the code
   comments that reference it.
 - **Prompt-cache percentage across provider accounting conventions.** Stored
   `input_tokens` now always means the whole prompt: Anthropic's uncached

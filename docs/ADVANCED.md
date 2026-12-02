@@ -1,15 +1,10 @@
 # Advanced
 
-Advanced operation of Tiller Router: headless administration, embedding,
-hosted deployment, and network recovery. Installation and everyday usage are
-covered in the [README](../README.md).
+This guide covers running Tiller without the dashboard, embedding it in another application, and configuring hosted deployments. For installation and everyday use, see the [README](../README.md). For protecting your data, see [Backup & restore](BACKUP-RESTORE.md).
 
 ## Management API
 
-The web interface is a pure client of a JSON REST API under `/api/admin/*`, and
-you can drive it from scripts and agents with a **management API token**
-(Settings → Management API). Tokens, scopes, the hosted limits, errors and a
-curl quickstart are documented in **[management-api.md](management-api.md)**.
+The dashboard uses the JSON API under `/api/admin/*`. You can use the same API from scripts and agents with a **management API token** (Settings → Management API). See the [Management API guide](MANAGEMENT-API.md) for token setup, permissions, limits and examples.
 
 Each running instance also documents itself: `/api/admin` (rendered guide, or
 markdown with `Accept: text/markdown`), `/api.json` (discovery) and
