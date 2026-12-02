@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,50 @@ func TestLogWriterDropsWhenQueueFull(t *testing.T) {
 	if got := w.dropped.Load(); got != 1 {
 		t.Fatalf("dropped = %d, want 1", got)
 	}
+}
+
+func TestLogWriterBodyBudgetKeepsMetadata(t *testing.T) {
+	t.Parallel()
+	app, db := newLogWriterServer(t)
+	w := newLogWriter(app.scopeFor, app.logger)
+	body := strings.Repeat("x", maxLoggedBodyBytes)
+	for i := range logWriteBodyBudget / len(body) {
+		item := writerRow(fmt.Sprintf("with-body-%d", i))
+		item.row.ResponseBody = &body
+		w.enqueue(item)
+	}
+	overflow := writerRow("over-body-budget")
+	overflow.row.RequestBody = &body
+	overflow.row.RequestBodyTruncated = true
+	overflow.row.Attempts = []store.RequestAttemptInsert{{Provider: "p", Model: "m", Result: "failed", ErrorBody: &body, ErrorBodyTruncated: true}}
+	w.enqueue(overflow)
+	if got := w.bodyBytes.Load(); got != logWriteBodyBudget {
+		t.Fatalf("pending body bytes = %d", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.start(ctx)
+	if err := w.flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.bodyBytes.Load(); got != 0 {
+		t.Fatalf("body budget was not released after flush: %d", got)
+	}
+	bodies, err := app.scopeFor(database.LocalAccountID).ActivityBodies(ctx, overflow.row.ID)
+	if err != nil || bodies.RequestBody != nil || bodies.RequestBodyTruncated {
+		t.Fatalf("overflow row must keep metadata only: %v", err)
+	}
+	attempts, err := app.scopeFor(database.LocalAccountID).ListRequestAttempts(ctx, overflow.row.ID)
+	if err != nil || len(attempts) != 1 || attempts[0].ErrorBody != nil || attempts[0].ErrorBodyTruncated {
+		t.Fatalf("overflow row must keep attempt metadata only: %v", err)
+	}
+	var retained int
+	if err := activityDB(t, db).QueryRow(`SELECT count(*) FROM request_logs WHERE response_body IS NOT NULL`).Scan(&retained); err != nil || retained != logWriteBodyBudget/len(body) {
+		t.Fatalf("within-budget bodies retained = %d: %v", retained, err)
+	}
+	cancel()
+	w.wait()
 }
 
 func TestLogWriterStopRejectsEnqueueAndDrains(t *testing.T) {

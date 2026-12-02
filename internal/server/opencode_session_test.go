@@ -120,8 +120,7 @@ func TestCodexSessionAffinityHeaderStable(t *testing.T) {
 			mu.Lock()
 			sessions = append(sessions, r.Header.Get("session-id"))
 			mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "resp-1", "object": "response", "model": "gpt-5.6-sol", "output_text": "ok"})
+			writeCodexTestCompletion(w)
 		default:
 			http.NotFound(w, r)
 		}

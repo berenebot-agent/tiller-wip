@@ -127,25 +127,32 @@ func (m *Manager) Current(ctx context.Context, accountID, providerID string, ref
 	if record.RefreshToken == "" {
 		return TokenRecord{}, ErrReconnectRequired
 	}
-	refreshed, err := m.refresh(ctx, accountID, providerID, refresh, false, "")
-	// The early refresh failed but the stored token has not expired yet: keep
-	// serving it rather than failing requests over a token-endpoint blip. Only
-	// a persisted reconnect state or a replaced connection ends that.
-	if err != nil && refreshed.AuthState != AuthReconnectRequired && !errors.Is(err, errRefreshSuperseded) &&
-		!errors.Is(err, store.ErrOAuthGenerationChanged) && time.Now().Before(*record.ExpiresAt) {
-		return record, nil
+	refreshed, err := m.refresh(ctx, accountID, providerID, refresh, false, nil)
+	// A failed early exchange can use the existing token while the same
+	// connection is still active. A disconnect cannot be inferred from an
+	// exchange error, so check the store again before returning a credential.
+	if err != nil && !errors.Is(err, errRefreshSuperseded) && !errors.Is(err, store.ErrOAuthGenerationChanged) &&
+		ctx.Err() == nil && time.Now().Before(*record.ExpiresAt) {
+		current, loadErr := m.get(ctx, accountID, providerID)
+		now := time.Now()
+		if loadErr == nil && current.Generation == record.Generation && Classify(current, now) == AuthConnected &&
+			(current.ExpiresAt == nil || now.Before(*current.ExpiresAt)) {
+			generation, generationErr := m.store.For(accountID).OAuthGeneration(ctx, providerID)
+			if generationErr == nil && generation == current.Generation {
+				return current, nil
+			}
+		}
 	}
 	return refreshed, err
 }
 
-// RefreshRejected recovers from rejection of a specific access token. An
-// already completed rotation can satisfy a caller holding the old token. An
-// empty rejected token always reaches the token endpoint.
-func (m *Manager) RefreshRejected(ctx context.Context, accountID, providerID string, refresh RefreshFunc, rejected string) (TokenRecord, error) {
-	return m.refresh(ctx, accountID, providerID, refresh, true, rejected)
+// RefreshRejected recovers from rejection of a specific inference credential.
+// A nil predicate explicitly forces a refresh without checking for rotation.
+func (m *Manager) RefreshRejected(ctx context.Context, accountID, providerID string, refresh RefreshFunc, wasRejected func(TokenRecord) bool) (TokenRecord, error) {
+	return m.refresh(ctx, accountID, providerID, refresh, true, wasRejected)
 }
 
-func (m *Manager) refresh(ctx context.Context, accountID, providerID string, refresh RefreshFunc, force bool, rejected string) (TokenRecord, error) {
+func (m *Manager) refresh(ctx context.Context, accountID, providerID string, refresh RefreshFunc, force bool, wasRejected func(TokenRecord) bool) (TokenRecord, error) {
 	if refresh == nil {
 		return TokenRecord{}, errors.New("oauth refresh function is required")
 	}
@@ -195,14 +202,14 @@ func (m *Manager) refresh(ctx context.Context, accountID, providerID string, ref
 	//
 	// An explicit force refresh always reaches the token endpoint. Recovery
 	// from rejection can reuse fresh credentials saved by another caller.
-	if loaded && (!force || rejected != "") {
+	if loaded && (!force || wasRejected != nil) {
 		switch Classify(record, time.Now()) {
 		case AuthReconnectRequired:
 			return m.finish(key, call, record, ErrReconnectRequired)
 		case AuthUnavailable:
 			return m.finish(key, call, record, ErrAuthUnavailable)
 		}
-		if (!force || record.AccessToken != rejected) && !RefreshNeeded(record, time.Now(), m.lead) {
+		if (!force || !wasRejected(record)) && !RefreshNeeded(record, time.Now(), m.lead) {
 			return m.finish(key, call, record, nil)
 		}
 	}

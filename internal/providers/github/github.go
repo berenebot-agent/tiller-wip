@@ -98,6 +98,14 @@ func FetchUser(ctx context.Context, client *http.Client, accessToken string) (Us
 	return user, nil
 }
 
+// InferenceToken is the credential sent to Copilot for inference.
+func InferenceToken(accessToken string, providerData map[string]any) string {
+	if token, ok := providerData["copilot_token"].(string); ok && token != "" {
+		return token
+	}
+	return accessToken
+}
+
 func FetchCopilotToken(ctx context.Context, client *http.Client, accessToken string) (oauth.TokenResponse, int, error) {
 	var response struct {
 		Token     string `json:"token"`

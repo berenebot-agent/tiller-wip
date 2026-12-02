@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -260,6 +261,35 @@ func TestLocalTelemetryEndpointsRequireAdminSession(t *testing.T) {
 	status, payload, _ = api.request("POST", "/api/admin/telemetry/consent", map[string]any{"consent": "count"})
 	if status != 200 || payload["status"].(map[string]any)["level"] != float64(1) {
 		t.Fatalf("count = %d %v", status, payload)
+	}
+}
+
+func TestTelemetryDowngradeSaveFailureReportsActiveLevel(t *testing.T) {
+	t.Parallel()
+	api, _, _, app := cooldownTestHarness(t, modelsHandler("model-a", nil), modelsHandler("model-b", nil))
+	var fail atomic.Bool
+	app.telemetry = telemetry.New(telemetry.Options{
+		DataDir: t.TempDir(), Version: "1.0.0", ServerURL: "http://127.0.0.1:9", AllowLocalHTTP: true,
+		PersistFault: func(string) error {
+			if fail.Load() {
+				return fs.ErrPermission
+			}
+			return nil
+		},
+	})
+	t.Cleanup(app.telemetry.Stop)
+	if err := app.telemetry.SetLevel(telemetry.LevelMetadata); err != nil {
+		t.Fatal(err)
+	}
+	fail.Store(true)
+	code, body, _ := api.request("POST", "/api/admin/telemetry/consent", map[string]any{"consent": "count"})
+	if code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", code)
+	}
+	status := body["status"].(map[string]any)
+	message := body["error"].(map[string]any)["message"].(string)
+	if status["reporting"] != true || status["level"] != float64(telemetry.LevelMetadata) || !strings.Contains(message, "Usage metadata is still being shared.") {
+		t.Fatalf("wrong consent failure disclosure: %v", body)
 	}
 }
 

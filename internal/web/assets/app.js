@@ -2766,14 +2766,14 @@ function requestErrorDetail(row) {
 }
 // requestErrorHTML is the red box for a failed request whose attempt rows were
 // not rendered, plus any request-level error the attempt rows cannot carry.
-// The mobile card carries this box in its footer, so its detail body never
-// repeats it — a failure is shown exactly once per card.
+// It is rendered in the same region as the attempts so the fallback box
+// disappears when the attempt details arrive.
 function requestErrorHTML(row, kind) {
-  if (kind === 'card' || !row.error_text) return '';
+  if (!row.error_text) return '';
   const route = errorRouteLabel(row.resolved_provider, row.resolved_model, row.requested_model);
   const summary = errorClassSummary(row.error_text);
   const hover = [row.error_text, row.error_message, row.latency_ms ? `Latency: ${row.latency_ms} ms` : ''].filter(Boolean).join(' · ');
-  return `<div class="attempt-sequence">${activityErrorBox({ route, summary, detail: requestErrorDetail(row), hover })}</div>`;
+  return `<div class="attempt-sequence${kind === 'card' ? ' history-error' : ''}">${activityErrorBox({ route, summary, detail: requestErrorDetail(row), hover })}</div>`;
 }
 
 // activityDetailHTML is the shared "Resolved" cell / card-detail body. The full
@@ -2786,10 +2786,9 @@ function activityDetailHTML(row, kind) {
   // chains, pre-attempt failures) renders the attempt rows plus a request-level
   // box so the request's own outcome is never dropped.
   const singleAttempt = !row.fallback_used && fixedAttempt && row.attempt_rows <= 1;
-  const showResolved = kind === 'table' || fixedAttempt?.result === 'success' || !row.error_text;
   const previewFallback = row.fallback_used && !row.attempts?.length && fixedAttempt?.result === 'success' &&
     (row.has_request_body || row.has_response_body);
-  const resolved = showResolved && (singleAttempt || previewFallback) ? `<div class="attempt-sequence">${activityAttemptDetails(fixedAttempt, previewFallback ? Math.max(0, (row.attempt_rows || 1) - 1) : 0, row.reasoning_stripped)}</div>` : '';
+  const resolved = (singleAttempt || previewFallback) ? `<div class="attempt-sequence">${activityAttemptDetails(fixedAttempt, previewFallback ? Math.max(0, (row.attempt_rows || 1) - 1) : 0, row.reasoning_stripped)}</div>` : '';
   const sequence = singleAttempt ? '' : attemptSequence(row);
   const hasFailedAttempt = row.attempts?.some(attempt => attempt.result === 'failed');
   const error = singleAttempt || hasFailedAttempt ? '' : requestErrorHTML(row, kind);
@@ -3091,7 +3090,22 @@ $('#error-dialog').addEventListener('close', () => {
   $('#error-body').textContent = '';
   $('#retry-error-bodies').onclick = null;
 });
-  function attemptSequence(row) { if (!row.attempts?.length) return ''; const lastFailed = row.attempts.map(attempt => attempt.result).lastIndexOf('failed'); return `<div class="attempt-sequence">${row.attempts.map((attempt, index) => activityAttemptDetails({ ...attempt, ...(index === lastFailed && row.error_text ? { request_error_text: errorClassSummary(row.error_text), request_error_message: row.error_message } : {}), lazy: { row, want: attempt.result === 'success' ? ['request', 'response'] : index === 0 ? ['request'] : [] } }, index, row.reasoning_stripped && index === row.attempts.length - 1)).join('')}</div>`; }
+function attemptSequence(row) {
+  if (!row.attempts?.length) return '';
+  const lastFailed = row.attempts.map(attempt => attempt.result).lastIndexOf('failed');
+  const entries = row.attempts.map((attempt, index) => {
+    const finalFailure = index === lastFailed && row.error_text;
+    const want = attempt.result === 'success' ? ['request', 'response'] : [];
+    if (index === 0 && attempt.result !== 'success') want.push('request');
+    if (finalFailure) want.push('response');
+    return activityAttemptDetails({
+      ...attempt,
+      ...(finalFailure ? { request_error_text: errorClassSummary(row.error_text), request_error_message: row.error_message } : {}),
+      lazy: { row, want },
+    }, index, row.reasoning_stripped && index === row.attempts.length - 1);
+  });
+  return `<div class="attempt-sequence">${entries.join('')}</div>`;
+}
  function requestIdentity(row) { const requestedModel = h(row.requested_model); const requestedTitle = h(row.requested_model); if (row.exposed_model && row.exposed_model !== row.requested_model) { return `<code class="model-id activity-requested-model" title="${requestedTitle}">${requestedModel}</code><br><span class="meta-line activity-exposed-model" title="${h(row.exposed_model)}">map &gt; ${h(row.exposed_model)}</span>`; } return `<code class="model-id activity-requested-model" title="${requestedTitle}">${requestedModel}</code>`; }
 function activityRequestID(row) { const id = row.client_request_id || ''; const short = id.length > 8 ? `${id.slice(0, 8)}…` : id; const copyable = id && (window.isSecureContext && navigator.clipboard?.writeText); const attrs = copyable ? ` data-copy-request-id="${h(id)}" role="button" tabindex="0" aria-label="Copy request ID ${h(id)}"` : ''; return `<code class="model-id activity-request-id"${attrs} title="${h(id)}">${h(short)}</code>`; }
 async function copyRequestID(button) { const id = button.dataset.copyRequestId; if (!id) return; if (!(window.isSecureContext && navigator.clipboard?.writeText)) return; try { await navigator.clipboard.writeText(id); const original = button.textContent; button.classList.add('copied'); button.textContent = 'Copied'; setTimeout(() => { button.classList.remove('copied'); button.textContent = original; }, 1200); } catch { const range = document.createRange(); range.selectNodeContents(button); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); button.title = 'Press Ctrl/Cmd+C to copy'; } }
@@ -3102,7 +3116,7 @@ function activityHistoryCard(row, showClient = true) {
   const statusClass = row.http_status >= 200 && row.http_status < 300 ? 'history-success' : 'history-failure';
   const resolved = row.resolved_provider && row.resolved_model ? `${row.resolved_provider}/${row.resolved_model}` : 'No resolved target';
   // Shared detail renderer below includes the request's accounting.
-   return `<article class="history-card" data-activity-row="${h(row.id)}"><div class="history-card-head"><span class="history-status ${statusClass}">${h(status)}</span><time>${h(date(row.created_at))}</time></div>${showClient ? `<strong class="history-client">${h(row.client_name || '')}</strong>` : ''}<div class="history-route"><code>${h(row.requested_model)}</code>${row.exposed_model && row.exposed_model !== row.requested_model ? `<small>map → ${h(row.exposed_model)}</small>` : ''}</div><div class="history-resolution"><span>Resolved</span><strong>${h(resolved)}</strong></div><div class="history-meta"><span>${h(row.protocol)}${row.streaming ? ' · stream' : ''}</span><span>${h(row.latency_ms)} ms</span><span>${row.fallback_used ? 'Fallback' : 'Direct'}</span></div><div data-activity-resolved="${h(row.id)}" data-activity-detail-kind="card">${activityCardDetail(row)}</div><div class="history-footer"><span>${activityRequestID(row)}</span>${row.error_text && !row.attempts?.some(attempt => attempt.result === 'failed') ? `<div class="history-error">${requestErrorHTML(row, 'table')}</div>` : ''}</div></article>`;
+   return `<article class="history-card" data-activity-row="${h(row.id)}"><div class="history-card-head"><span class="history-status ${statusClass}">${h(status)}</span><time>${h(date(row.created_at))}</time></div>${showClient ? `<strong class="history-client">${h(row.client_name || '')}</strong>` : ''}<div class="history-route"><code>${h(row.requested_model)}</code>${row.exposed_model && row.exposed_model !== row.requested_model ? `<small>map → ${h(row.exposed_model)}</small>` : ''}</div><div class="history-resolution"><span>Resolved</span><strong>${h(resolved)}</strong></div><div class="history-meta"><span>${h(row.protocol)}${row.streaming ? ' · stream' : ''}</span><span>${h(row.latency_ms)} ms</span><span>${row.fallback_used ? 'Fallback' : 'Direct'}</span></div><div data-activity-resolved="${h(row.id)}" data-activity-detail-kind="card">${activityCardDetail(row)}</div><div class="history-footer"><span>${activityRequestID(row)}</span></div></article>`;
 }
  filterInput('#activity-search', value => { activityFeed.setSearch(value); });
 $('#close-activity').onclick = $('#done-activity').onclick = () => $('#activity-dialog').close();

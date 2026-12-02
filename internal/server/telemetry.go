@@ -166,7 +166,18 @@ func (s *Server) telemetryConsent(w http.ResponseWriter, r *http.Request) {
 		if s.logger != nil {
 			s.logger.Error("telemetry consent not saved", "error", err)
 		}
-		adminError(w, http.StatusInternalServerError, "consent_unsaved", "The telemetry choice could not be saved, so automatic reporting stays off. Check that the data directory is writable.")
+		status := s.telemetry.Status()
+		reporting := "Automatic reporting is off."
+		if status.Reporting {
+			reporting = "Usage metadata is still being shared."
+			if status.Level == telemetry.LevelCount {
+				reporting = "Install-count reporting is still active."
+			}
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"error":  map[string]string{"code": "consent_unsaved", "message": "The telemetry choice could not be saved. " + reporting + " Check that the data directory is writable."},
+			"status": status,
+		})
 		return
 	}
 	s.auditTelemetryConsent(r, state)
