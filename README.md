@@ -27,7 +27,7 @@
 Tiller sits between your LLM clients and your upstream providers. Clients keep a stable **endpoint, API key and model name**. You change what sits behind it — a route change applies to new requests immediately. Regardless of what model the client requests, Tiller sends the request to your selected model and the client need know no difference. No restart, no CLI, no config editing. Steer a client key from the control panel by picking any real or virtual model:
 
 <p align="center">
-  <img src="assets/media/screenshots/instant-switch-models.png" alt="Choosing a model for a client route in the Tiller control panel">
+  <img src="assets/media/screenshots/instant-switch-models.png" width="840" alt="Instant model switch from the Tiller control panel">
 </p>
 
 > **Tiller does not try to choose the model for you. It gives you the tiller.**
@@ -37,10 +37,6 @@ Tiller sits between your LLM clients and your upstream providers. Clients keep a
 ## Client keys
 
 Two client key types cover the two ways tools talk to an LLM API:
-
-<p align="center">
-  <img src="assets/media/screenshots/client-dashboard.png" alt="Clients dashboard showing routes and usage for each client key">
-</p>
 
 ### Single — one key, one route
 
@@ -67,7 +63,7 @@ The client only knows `main/coding`. You can reorder or replace the targets with
 Configure the ordered target list in the control panel:
 
 <p align="center">
-  <img src="assets/media/screenshots/auto_fallback.png" alt="Editing an ordered fallback list for a virtual model">
+  <img src="assets/media/screenshots/auto_fallback.png" width="420" alt="Editing a virtual model's ordered fallback list">
 </p>
 
 **Ordered fallback:** if an upstream attempt fails before client-visible output begins, Tiller may try the next configured target — the order you configure is the order Tiller uses.
@@ -150,9 +146,6 @@ Notes:
         restart: unless-stopped
     ```
 
-   `:latest` tracks the newest stable release. To pin a version use `:0.1.0`
-   (exact) or `:0.1` (newest `0.1.x` patch). To follow prereleases use `:beta`.
-
 3. **Start Tiller:**
 
    ```bash
@@ -216,7 +209,6 @@ TILLER_ADMIN_COOKIE_SECURE=true                     # force Secure on the admin 
 TILLER_PUBLIC_URL=https://app.example.com             # required by hosted override
 TILLER_INGRESS_NETWORK=proxy_network                 # optional external proxy network
 TILLER_INGRESS_NETWORK_EXTERNAL=true                 # set only for a pre-existing network
-DO_NOT_TRACK=1                                       # optional: force opt-in telemetry off (docs/TELEMETRY.md)
 ```
 
 ## Advanced
@@ -277,8 +269,6 @@ Tiller stores its state under the configured data directory, normally `./data`. 
 **Recoverable provider credentials are encrypted at rest, always on.** Provider API credentials, OAuth tokens, and the notification auth header are sealed with AES-256-GCM; the master key lives outside the database (`TILLER_MASTER_KEY` / `TILLER_MASTER_KEY_FILE`, or a generated `./data/master.key`). **Back the master key up separately** — without it, existing encrypted credentials cannot be recovered. A database backup does not contain the key; a full `./data` archive does, and must be treated as secret. If encrypted values exist but the key is missing or wrong, Tiller starts in a locked state and credential-bearing providers stay unavailable until the key is restored. Rotate with `tiller-router rotate-master-key` (service stopped). Take care with **where you store `./data`** and any backups of it — keep them on storage you trust.
 
 Client API-key secrets are shown once and stored in hashed form for authentication. Activity is metadata-only by default. If you explicitly enable Detailed Error Logging, failed request bodies and provider error bodies may be stored, bounded to 1 MiB, and Activity exports containing those records must be treated as sensitive.
-
-**Telemetry is opt-in and off by default.** Tiller Router can send pseudonymous installation telemetry (configuration counts, request and fallback counters, fixed error categories) to the QuollCall collector run by HGO Labs, but only after the administrator chooses **Enable telemetry** in the consent banner or Settings → Privacy & Telemetry (the platform console in hosted mode). Before that nothing is sent and no identity is created. Reports never contain prompts, completions, request bodies, API keys, model names, client or tenant identifiers. `DO_NOT_TRACK=1` forces it off. The Feedback page can also send a message you write, independently of telemetry. See [docs/TELEMETRY.md](docs/TELEMETRY.md) for every field sent.
 
 For anything other than local-only use: use HTTPS, put Tiller behind a trusted reverse proxy, use a strong admin password, protect the data directory and exported backups, and do not expose the control panel casually to the public internet. See [SECURITY.md](SECURITY.md).
 
