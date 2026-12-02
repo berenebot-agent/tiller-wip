@@ -14,7 +14,15 @@ import (
 
 type virtualTargetInput struct {
 	ProviderModelID string `json:"provider_model_id"`
+	VirtualModelID  string `json:"target_virtual_model_id"`
 	Enabled         bool   `json:"enabled"`
+}
+
+func (t virtualTargetInput) modelID() string {
+	if t.VirtualModelID != "" {
+		return t.VirtualModelID
+	}
+	return t.ProviderModelID
 }
 
 const maxVirtualTargets = 16
@@ -31,13 +39,13 @@ func validateVirtualTargets(mode string, targets []virtualTargetInput) error {
 	}
 	seen, active := map[string]bool{}, 0
 	for _, target := range targets {
-		if target.ProviderModelID == "" {
-			return fmt.Errorf("every target needs provider_model_id")
+		if (target.ProviderModelID == "") == (target.VirtualModelID == "") {
+			return fmt.Errorf("every target needs exactly one of provider_model_id or target_virtual_model_id")
 		}
-		if seen[target.ProviderModelID] {
+		if seen[target.modelID()] {
 			return fmt.Errorf("duplicate target model")
 		}
-		seen[target.ProviderModelID] = true
+		seen[target.modelID()] = true
 		if target.Enabled {
 			active++
 		}
@@ -51,7 +59,7 @@ func validateVirtualTargets(mode string, targets []virtualTargetInput) error {
 func toStoreTargets(targets []virtualTargetInput) []store.VirtualTargetInput {
 	out := make([]store.VirtualTargetInput, 0, len(targets))
 	for _, t := range targets {
-		out = append(out, store.VirtualTargetInput{ProviderModelID: t.ProviderModelID, Enabled: t.Enabled})
+		out = append(out, store.VirtualTargetInput{ProviderModelID: t.ProviderModelID, VirtualModelID: t.VirtualModelID, Enabled: t.Enabled})
 	}
 	return out
 }
@@ -204,7 +212,10 @@ type virtualModelView struct {
 
 type virtualTargetView struct {
 	ID                       string                           `json:"id"`
-	ProviderModelID          string                           `json:"provider_model_id"`
+	ProviderModelID          string                           `json:"provider_model_id,omitempty"`
+	VirtualModelID           string                           `json:"target_virtual_model_id,omitempty"`
+	VirtualModelName         string                           `json:"target_virtual_model_name,omitempty"`
+	VirtualProviderIDs       []string                         `json:"target_virtual_provider_ids,omitempty"`
 	ProviderID               string                           `json:"provider_id"`
 	ProviderName             string                           `json:"provider_name"`
 	UpstreamModelID          string                           `json:"upstream_model_id"`
@@ -224,6 +235,15 @@ type virtualTargetView struct {
 	OutputModalities         []string                         `json:"output_modalities,omitempty"`
 }
 
+func (s *Server) listVirtualTargetOptions(w http.ResponseWriter, r *http.Request) {
+	options, err := s.scope(r).VirtualTargetOptions(r.Context(), r.URL.Query().Get("model_id"))
+	if err != nil {
+		adminError(w, 500, "database_error", "Could not list virtual target options.")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": options})
+}
+
 func (s *Server) listVirtualModels(w http.ResponseWriter, r *http.Request) {
 	limit, offset, search := pagination(r)
 	sc := s.scope(r)
@@ -232,21 +252,35 @@ func (s *Server) listVirtualModels(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 500, "database_error", "Could not list virtual models.")
 		return
 	}
-	data := make([]virtualModelView, 0, len(rows))
-	for i := range rows {
-		row := &rows[i]
-		v := virtualModelView{ID: row.ID, GroupID: row.GroupID, GroupName: row.GroupName, Name: row.Name, CanonicalModelID: row.CanonicalModelID, RoutingMode: row.RoutingMode, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
-		v.Targets, err = s.virtualTargets(r, v.ID)
+	targetsByModel := make(map[string][]store.VirtualTargetRow, len(rows))
+	nestedIDs := map[string]bool{}
+	for _, row := range rows {
+		targets, err := sc.VirtualTargets(r.Context(), row.ID)
 		if err != nil {
 			adminError(w, 500, "database_error", "Could not list virtual models.")
 			return
 		}
-		eligible := eligibleVirtualTargets(v.Targets)
-		capabilities := make([]virtualTargetCapabilities, 0, len(eligible))
-		for _, target := range eligible {
-			v.Available = true
-			capabilities = append(capabilities, virtualTargetCapability(target))
+		targetsByModel[row.ID] = targets
+		for _, target := range targets {
+			if target.VirtualModelID != "" {
+				nestedIDs[row.ID] = true
+				nestedIDs[target.VirtualModelID] = true
+			}
 		}
+	}
+	ids := make([]string, 0, len(nestedIDs))
+	for id := range nestedIDs {
+		ids = append(ids, id)
+	}
+	nestedCaps, err := s.loadVirtualCapabilities(r.Context(), sc.AccountID(), ids)
+	if err != nil {
+		adminError(w, 500, "database_error", "Could not list virtual models.")
+		return
+	}
+	data := make([]virtualModelView, 0, len(rows))
+	for _, row := range rows {
+		v := virtualModelView{ID: row.ID, GroupID: row.GroupID, GroupName: row.GroupName, Name: row.Name, CanonicalModelID: row.CanonicalModelID, RoutingMode: row.RoutingMode, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+		v.Targets = virtualTargetViews(targetsByModel[v.ID], nestedCaps)
 		// These legacy fields remain in the DTO for compatibility. They are
 		// populated from the first ordered v2 target, but never drive any
 		// dependency, availability, or capability calculation.
@@ -254,7 +288,16 @@ func (s *Server) listVirtualModels(w http.ResponseWriter, r *http.Request) {
 			primary := v.Targets[0]
 			v.TargetProviderID, v.TargetProviderName, v.TargetModelID, v.TargetUpstreamModelID = primary.ProviderID, primary.ProviderName, primary.ProviderModelID, primary.UpstreamModelID
 		}
-		aggregated := aggregateVirtualCapabilities(capabilities)
+		aggregated, nested := nestedCaps[v.ID]
+		if !nested {
+			eligible := eligibleVirtualTargets(v.Targets)
+			capabilities := make([]virtualTargetCapabilities, 0, len(eligible))
+			for _, target := range eligible {
+				capabilities = append(capabilities, virtualTargetCapability(target))
+			}
+			aggregated = aggregateVirtualCapabilities(capabilities)
+		}
+		v.Available = aggregated.Available
 		v.ContextLength = aggregated.ContextLength
 		v.MaxOutputTokens = aggregated.MaxOutputTokens
 		for _, target := range v.Targets {
@@ -272,27 +315,25 @@ func (s *Server) listVirtualModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"data": data, "limit": limit, "offset": offset})
 }
 
-func (s *Server) virtualTargets(r *http.Request, virtualID string) ([]virtualTargetView, error) {
-	rows, err := s.scope(r).VirtualTargets(r.Context(), virtualID)
-	if err != nil {
-		return nil, err
-	}
+func virtualTargetViews(rows []store.VirtualTargetRow, nestedCaps map[string]aggregatedVirtualCapabilities) []virtualTargetView {
 	data := make([]virtualTargetView, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
 		v := virtualTargetView{
-			ID:              row.ID,
-			ProviderModelID: row.ProviderModelID,
-			ProviderID:      row.ProviderID,
-			ProviderName:    row.ProviderName,
-			UpstreamModelID: row.UpstreamModelID,
-			NativeProtocol:  row.NativeProtocol,
-			Position:        row.Position,
-			Enabled:         row.Enabled,
-			Available:       row.Available,
-			Warning:         row.Warning,
-			ContextLength:   row.ContextLength,
-			MaxOutputTokens: row.MaxOutputTokens,
+			ID:               row.ID,
+			ProviderModelID:  row.ProviderModelID,
+			VirtualModelID:   row.VirtualModelID,
+			VirtualModelName: row.VirtualModelName,
+			ProviderID:       row.ProviderID,
+			ProviderName:     row.ProviderName,
+			UpstreamModelID:  row.UpstreamModelID,
+			NativeProtocol:   row.NativeProtocol,
+			Position:         row.Position,
+			Enabled:          row.Enabled,
+			Available:        row.Available,
+			Warning:          row.Warning,
+			ContextLength:    row.ContextLength,
+			MaxOutputTokens:  row.MaxOutputTokens,
 		}
 		v.SupportsTools = triBoolFromInt(row.SupportsTools)
 		v.SupportsVision = triBoolFromInt(row.SupportsVision)
@@ -301,9 +342,21 @@ func (s *Server) virtualTargets(r *http.Request, virtualID string) ([]virtualTar
 		v.ReasoningCapabilities = decodeReasoningCapabilities(row.ReasoningCapabilities)
 		v.InputModalities = decodeModalities(row.InputModalities)
 		v.OutputModalities = decodeModalities(row.OutputModalities)
+		if v.VirtualModelID != "" {
+			caps := nestedCaps[v.VirtualModelID]
+			v.Available = caps.Available
+			v.VirtualProviderIDs = caps.ProviderIDs
+			v.ContextLength, v.MaxOutputTokens = caps.ContextLength, caps.MaxOutputTokens
+			v.SupportsTools, v.SupportsVision = caps.SupportsTools, caps.SupportsVision
+			v.SupportsReasoning, v.SupportsStructuredOutput = caps.SupportsReasoning, caps.SupportsStructuredOutput
+			v.ReasoningCapabilities = caps.ReasoningCapabilities
+			if v.Enabled && !v.Available {
+				v.Warning = "Virtual target has no available upstream"
+			}
+		}
 		data = append(data, v)
 	}
-	return data, nil
+	return data
 }
 
 func (s *Server) createVirtualModel(w http.ResponseWriter, r *http.Request) {
@@ -362,6 +415,9 @@ func (s *Server) createVirtualModel(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrVirtualGroupNotFound):
 		adminError(w, 404, "not_found", "Virtual group not found.")
+		return
+	case errors.Is(err, store.ErrVirtualTargetCycle):
+		adminError(w, 400, "virtual_target_cycle", err.Error())
 		return
 	case errors.Is(err, store.ErrVirtualTargetNotFound):
 		adminError(w, 400, "invalid_target", "Target model does not exist.")
@@ -437,7 +493,7 @@ func (s *Server) updateVirtualModel(w http.ResponseWriter, r *http.Request) {
 	if len(input.Targets) > 0 {
 		if input.FixedTargetID != "" {
 			for i := range input.Targets {
-				input.Targets[i].Enabled = input.Targets[i].ProviderModelID == input.FixedTargetID
+				input.Targets[i].Enabled = input.Targets[i].modelID() == input.FixedTargetID
 			}
 		}
 		if err := validateVirtualTargets(newMode, input.Targets); err != nil {
@@ -463,6 +519,9 @@ func (s *Server) updateVirtualModel(w http.ResponseWriter, r *http.Request) {
 		Targets:        toStoreTargets(input.Targets),
 	})
 	switch {
+	case errors.Is(err, store.ErrVirtualTargetCycle):
+		adminError(w, 400, "virtual_target_cycle", err.Error())
+		return
 	case errors.Is(err, store.ErrVirtualTargetNotFound):
 		adminError(w, 400, "invalid_target", "Target model does not exist.")
 		return
@@ -487,6 +546,9 @@ func (s *Server) updateVirtualModel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteVirtualModel(w http.ResponseWriter, r *http.Request) {
 	err := s.scope(r).DeleteVirtualModel(r.Context(), r.PathValue("id"))
 	switch {
+	case errors.Is(err, store.ErrVirtualTargetInUse):
+		adminError(w, 409, "virtual_target_in_use", err.Error())
+		return
 	case errors.Is(err, store.ErrVirtualBindingInUse):
 		adminError(w, 409, "single_binding_in_use", "Repoint Single client keys using this virtual model first.")
 		return

@@ -336,8 +336,13 @@ func (s *Server) loadVirtualCapabilities(ctx context.Context, accountID string, 
 		return nil, err
 	}
 	targets := make(map[string][]virtualTargetCapabilities, len(virtualModelIDs))
+	providerIDs := make(map[string][]string, len(virtualModelIDs))
 	for i := range rows {
 		row := &rows[i]
+		providerIDs[row.VirtualModelID] = append(providerIDs[row.VirtualModelID], row.ProviderID)
+		if !row.Available {
+			continue
+		}
 		targets[row.VirtualModelID] = append(targets[row.VirtualModelID], virtualTargetCapabilities{
 			ContextLength: nullInt64Ptr(row.ContextLength), MaxOutputTokens: nullInt64Ptr(row.MaxOutputTokens),
 			SupportsTools: triBoolFromInt(row.SupportsTools), SupportsVision: triBoolFromInt(row.SupportsVision),
@@ -346,7 +351,9 @@ func (s *Server) loadVirtualCapabilities(ctx context.Context, accountID string, 
 		})
 	}
 	for _, virtualID := range virtualModelIDs {
-		result[virtualID] = aggregateVirtualCapabilities(targets[virtualID])
+		caps := aggregateVirtualCapabilities(targets[virtualID])
+		caps.ProviderIDs = providerIDs[virtualID]
+		result[virtualID] = caps
 	}
 	return result, nil
 }
@@ -488,15 +495,11 @@ func (s *Server) resolveRoute(ctx context.Context, accountID, clientID, requeste
 			}
 		}
 		if route.RouteKind == "virtual" {
-			mode, err := tx.VirtualRoutingMode(ctx, route.RouteModelID)
+			mode, targets, err := tx.VirtualRouteTargets(ctx, route.RouteModelID)
 			if err != nil {
 				return err
 			}
 			route.RoutingMode = mode
-			targets, err := tx.VirtualRouteTargets(ctx, route.RouteModelID)
-			if err != nil {
-				return err
-			}
 			locked := 0
 			for i := range targets {
 				target := routeTargetToResolved(targets[i])

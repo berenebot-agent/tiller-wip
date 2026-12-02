@@ -228,6 +228,9 @@ dialog{width:min(580px,calc(100vw - 32px));border:0;border-radius:var(--r-xl);pa
 .tok-loading-spin{width:10px;height:10px;border-radius:50%;border:2px solid rgba(37,113,176,.25);border-top-color:var(--blue);animation:status-roundel-spin 1.05s linear infinite}
 @media (prefers-reduced-motion:reduce){.tok-loading-spin{animation:none}}
 .clients-table{min-width:min(960px, 100%)}.client-route-picker{min-width:0}.combobox-list li[aria-disabled="true"]{color:#9aa9b5;cursor:not-allowed;background:#f5f7f8}.primary-cell .secret-fingerprint{display:block;margin-top:6px}.badge-info{background:#e8f2f7;color:#1f627f}
+.combobox-list li.combobox-cycle[aria-disabled="true"]{color:var(--red-dark);background:var(--red-bg);white-space:normal;overflow-wrap:anywhere}
+.combobox-list li.combobox-cycle small{display:block;color:inherit}
+
 
 /* Client model access: compact status-first table and one routing dialog. */
 .clients-table{max-width:100%}

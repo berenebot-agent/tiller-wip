@@ -317,7 +317,14 @@ type ProviderVirtualModelRef struct {
 }
 
 func (s *Scope) providerVirtualModelRefs(ctx context.Context, providerID string) ([]ProviderVirtualModelRef, []ProviderVirtualModelRef, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT v.id, g.name||'/'||v.name, (SELECT count(*) FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=v.id AND t.enabled=1 AND m.available=1 AND p.enabled=1 AND m.provider_id<>?) AS takeover FROM virtual_models v JOIN virtual_provider_groups g ON g.id=v.virtual_group_id WHERE v.account_id=? AND EXISTS (SELECT 1 FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id WHERE t.virtual_model_id=v.id AND m.provider_id=? AND m.account_id=?)`, providerID, s.accountID, providerID, s.accountID)
+	rows, err := s.q.QueryContext(ctx, `SELECT v.id,g.name||'/'||v.name,EXISTS (
+		WITH RECURSIVE reachable(id, account_id) AS (SELECT v.id,v.account_id`+virtualReachable+`)
+		SELECT 1`+reachableRealTargets+` AND p.id<>?
+	) FROM virtual_models v JOIN virtual_provider_groups g ON g.id=v.virtual_group_id AND g.account_id=v.account_id
+	WHERE v.account_id=? AND EXISTS (
+		SELECT 1 FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id AND m.account_id=t.account_id
+		WHERE t.virtual_model_id=v.id AND t.account_id=v.account_id AND m.provider_id=?
+	)`, providerID, s.accountID, providerID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -375,14 +382,20 @@ func (s *Scope) DeleteProvider(ctx context.Context, providerID string) error {
 				return err
 			}
 			var promotedProvider, promotedModel sql.NullString
-			err := tx.q.QueryRowContext(ctx, `SELECT p.id,m.id FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=? AND t.enabled=1 AND m.available=1 AND p.enabled=1 AND t.account_id=? AND m.account_id=? AND p.account_id=? ORDER BY t.position LIMIT 1`, v.ID, tx.accountID, tx.accountID, tx.accountID).Scan(&promotedProvider, &promotedModel)
+			err := tx.q.QueryRowContext(ctx, `SELECT p.id,m.id FROM virtual_model_targets t
+				LEFT JOIN provider_models m ON m.id=t.provider_model_id AND m.account_id=t.account_id
+				LEFT JOIN providers p ON p.id=m.provider_id AND p.account_id=t.account_id
+				LEFT JOIN virtual_models v ON v.id=t.target_virtual_model_id AND v.account_id=t.account_id
+				WHERE t.virtual_model_id=? AND t.account_id=? AND t.enabled=1
+				AND ((m.available=1 AND p.enabled=1) OR (v.id IS NOT NULL AND `+virtualHasAvailableTarget+`))
+				ORDER BY t.position LIMIT 1`, v.ID, tx.accountID).Scan(&promotedProvider, &promotedModel)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if _, err := tx.q.ExecContext(ctx, `UPDATE virtual_models SET target_provider_id=?,target_provider_model_id=?,updated_at=? WHERE id=? AND account_id=?`, promotedProvider.String, promotedModel.String, now(), v.ID, tx.accountID); err != nil {
+			if _, err := tx.q.ExecContext(ctx, `UPDATE virtual_models SET target_provider_id=?,target_provider_model_id=?,updated_at=? WHERE id=? AND account_id=?`, promotedProvider, promotedModel, now(), v.ID, tx.accountID); err != nil {
 				return err
 			}
 		}
@@ -463,7 +476,7 @@ func (s *Store) AdminHealthForAccounts(ctx context.Context, accountIDs []string)
 		(SELECT count(*) FROM providers WHERE account_id=a.id),
 		(SELECT count(*) FROM provider_models WHERE available=1 AND account_id=a.id),
 		(SELECT count(*) FROM provider_models WHERE available=0 AND account_id=a.id),
-		(SELECT count(*) FROM virtual_models v WHERE v.account_id=a.id AND NOT EXISTS (SELECT 1 FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=v.id AND t.enabled=1 AND m.available=1 AND p.enabled=1 AND t.account_id=a.id AND m.account_id=a.id AND p.account_id=a.id))
+		(SELECT count(*) FROM virtual_models v WHERE v.account_id=a.id AND NOT `+virtualHasAvailableTarget+`)
 		FROM accounts a WHERE a.id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -499,7 +512,7 @@ func (s *Scope) AdminHealth(ctx context.Context) (AdminHealthCounts, error) {
 	if err := s.q.QueryRowContext(ctx, `SELECT count(*) FROM provider_models WHERE available=0 AND account_id=?`, s.accountID).Scan(&c.RetiredModels); err != nil {
 		return c, err
 	}
-	if err := s.q.QueryRowContext(ctx, `SELECT count(*) FROM virtual_models v WHERE v.account_id=? AND NOT EXISTS (SELECT 1 FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=v.id AND t.enabled=1 AND m.available=1 AND p.enabled=1 AND t.account_id=? AND m.account_id=? AND p.account_id=?)`, s.accountID, s.accountID, s.accountID, s.accountID).Scan(&c.BrokenVirtualModels); err != nil {
+	if err := s.q.QueryRowContext(ctx, `SELECT count(*) FROM virtual_models v WHERE v.account_id=? AND NOT `+virtualHasAvailableTarget, s.accountID).Scan(&c.BrokenVirtualModels); err != nil {
 		return c, err
 	}
 	return c, nil

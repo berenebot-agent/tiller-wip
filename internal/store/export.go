@@ -55,11 +55,12 @@ type AccountExportVirtualModel struct {
 
 // AccountExportVirtualTarget is one ordered virtual-model target in config.json.
 type AccountExportVirtualTarget struct {
-	ID              string `json:"id"`
-	VirtualModelID  string `json:"virtual_model_id"`
-	ProviderModelID string `json:"provider_model_id"`
-	Position        int    `json:"position"`
-	Enabled         bool   `json:"enabled"`
+	ID                   string `json:"id"`
+	VirtualModelID       string `json:"virtual_model_id"`
+	ProviderModelID      string `json:"provider_model_id,omitempty"`
+	TargetVirtualModelID string `json:"target_virtual_model_id,omitempty"`
+	Position             int    `json:"position"`
+	Enabled              bool   `json:"enabled"`
 }
 
 // AccountExportClientKey is the non-secret client-key metadata in config.json.
@@ -214,14 +215,14 @@ func (s *Scope) BuildAccountExportConfig(ctx context.Context) (AccountExportConf
 		return cfg, err
 	}
 
-	targetRows, err := s.q.QueryContext(ctx, `SELECT id,virtual_model_id,provider_model_id,position,enabled FROM virtual_model_targets WHERE account_id=? ORDER BY virtual_model_id,position`, s.accountID)
+	targetRows, err := s.q.QueryContext(ctx, `SELECT id,virtual_model_id,coalesce(provider_model_id,''),coalesce(target_virtual_model_id,''),position,enabled FROM virtual_model_targets WHERE account_id=? ORDER BY virtual_model_id,position`, s.accountID)
 	if err != nil {
 		return cfg, err
 	}
 	for targetRows.Next() {
 		var v AccountExportVirtualTarget
 		var enabled int
-		if err := targetRows.Scan(&v.ID, &v.VirtualModelID, &v.ProviderModelID, &v.Position, &enabled); err != nil {
+		if err := targetRows.Scan(&v.ID, &v.VirtualModelID, &v.ProviderModelID, &v.TargetVirtualModelID, &v.Position, &enabled); err != nil {
 			targetRows.Close()
 			return cfg, err
 		}

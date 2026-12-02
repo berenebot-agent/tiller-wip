@@ -874,6 +874,7 @@ func (s *Server) Handler() http.Handler {
 	s.handleManage(mux, "PATCH /api/admin/virtual-groups/{id}", "virtual", auth.ScopeWrite, http.HandlerFunc(s.updateVirtualGroup))
 	s.handleManage(mux, "DELETE /api/admin/virtual-groups/{id}", "virtual", auth.ScopeDelete, http.HandlerFunc(s.deleteVirtualGroup))
 	s.handleManage(mux, "GET /api/admin/virtual-models", "virtual", auth.ScopeRead, http.HandlerFunc(s.listVirtualModels))
+	s.handleManage(mux, "GET /api/admin/virtual-target-options", "virtual", auth.ScopeRead, http.HandlerFunc(s.listVirtualTargetOptions))
 	s.handleManage(mux, "POST /api/admin/virtual-models", "virtual", auth.ScopeWrite, http.HandlerFunc(s.createVirtualModel))
 	s.handleManage(mux, "PATCH /api/admin/virtual-models/{id}", "virtual", auth.ScopeWrite, http.HandlerFunc(s.updateVirtualModel))
 	s.handleManage(mux, "DELETE /api/admin/virtual-models/{id}", "virtual", auth.ScopeDelete, http.HandlerFunc(s.deleteVirtualModel))
