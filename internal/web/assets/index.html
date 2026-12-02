@@ -267,6 +267,10 @@
             <label>Provider <select name="analytics_provider"><option value="umami">Umami</option><option value="plausible">Plausible</option><option value="custom">Custom script</option></select></label>
             <label>Script URL <input name="analytics_script_url" type="url" autocomplete="off" placeholder="https://analytics.example.com/script.js"></label>
             <label>Site ID <input name="analytics_site_id" type="text" autocomplete="off"></label>
+            <div id="analytics-umami-events-settings">
+              <label class="check-label"><input type="checkbox" name="analytics_umami_events_enabled" aria-describedby="analytics-umami-events-help"> Send page loads to Umami</label>
+              <p class="meta-line" id="analytics-umami-events-help">With server counting enabled, sends a tiller_page_load event to the same Umami site for each counted load, regardless of browser consent. No visitor identifiers are forwarded.</p>
+            </div>
             <p class="form-error" id="platform-analytics-error" role="alert"></p>
             <button class="btn btn-primary" type="submit">Save analytics settings</button>
           </form></article>

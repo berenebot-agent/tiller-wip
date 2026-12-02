@@ -274,7 +274,7 @@ func (s *Server) platformSettings(w http.ResponseWriter, r *http.Request) {
 		"mail":                    map[string]any{"provider": mail.Provider, "from": mail.From, "from_name": mail.FromName, "smtp_host": mail.SMTPHost, "smtp_port": mail.SMTPPort, "smtp_username": mail.SMTPUsername, "smtp_mode": mail.SMTPMode, "configured": status.Configured, "secret_configured": status.SecretConfigured, "secrets_locked": mailSecretsLocked},
 		"google":                  map[string]any{"enabled": authSettings.GoogleEnabled, "client_id": authSettings.GoogleClientID, "secret_configured": authSettings.GoogleClientSecret != "", "redirect_uri": strings.TrimRight(s.config.PublicURL, "/") + "/api/auth/google/callback"},
 		"turnstile":               map[string]any{"enabled": authSettings.TurnstileEnabled, "site_key": authSettings.TurnstileSiteKey, "secret_configured": authSettings.TurnstileSecret != "", "hostname": publicURL.Hostname()},
-		"analytics":               map[string]any{"enabled": analytics.Enabled, "totals_enabled": analytics.TotalsEnabled, "provider": analytics.Provider, "script_url": analytics.ScriptURL, "site_id": analytics.SiteID},
+		"analytics":               map[string]any{"enabled": analytics.Enabled, "totals_enabled": analytics.TotalsEnabled, "umami_events_enabled": analytics.UmamiEvents, "provider": analytics.Provider, "script_url": analytics.ScriptURL, "site_id": analytics.SiteID},
 	})
 }
 
@@ -302,6 +302,7 @@ func (s *Server) updatePlatformSettings(w http.ResponseWriter, r *http.Request) 
 		ClearTurnstileSecret  bool    `json:"clear_turnstile_secret"`
 		AnalyticsEnabled      *bool   `json:"analytics_enabled"`
 		AnalyticsTotals       *bool   `json:"analytics_totals_enabled"`
+		AnalyticsUmamiEvents  *bool   `json:"analytics_umami_events_enabled"`
 		AnalyticsProvider     *string `json:"analytics_provider"`
 		AnalyticsScriptURL    *string `json:"analytics_script_url"`
 		AnalyticsSiteID       *string `json:"analytics_site_id"`
@@ -318,7 +319,7 @@ func (s *Server) updatePlatformSettings(w http.ResponseWriter, r *http.Request) 
 		"mail_smtp_host": true, "mail_smtp_port": true, "mail_smtp_username": true, "mail_smtp_password": true, "mail_smtp_mode": true,
 		"google_signin_enabled": true, "google_client_id": true, "google_client_secret": true, "clear_google_client_secret": true,
 		"turnstile_enabled": true, "turnstile_site_key": true, "turnstile_secret": true, "clear_turnstile_secret": true,
-		"analytics_enabled": true, "analytics_totals_enabled": true, "analytics_provider": true, "analytics_script_url": true, "analytics_site_id": true,
+		"analytics_enabled": true, "analytics_totals_enabled": true, "analytics_umami_events_enabled": true, "analytics_provider": true, "analytics_script_url": true, "analytics_site_id": true,
 		"prevent_search_indexing": true,
 	}
 	for key := range fields {
@@ -351,6 +352,7 @@ func (s *Server) updatePlatformSettings(w http.ResponseWriter, r *http.Request) 
 	_, hasClearTurnstileSecret := fields["clear_turnstile_secret"]
 	_, hasAnalyticsEnabled := fields["analytics_enabled"]
 	_, hasAnalyticsTotals := fields["analytics_totals_enabled"]
+	_, hasAnalyticsUmamiEvents := fields["analytics_umami_events_enabled"]
 	_, hasAnalyticsProvider := fields["analytics_provider"]
 	_, hasAnalyticsScriptURL := fields["analytics_script_url"]
 	_, hasAnalyticsSiteID := fields["analytics_site_id"]
@@ -452,6 +454,9 @@ func (s *Server) updatePlatformSettings(w http.ResponseWriter, r *http.Request) 
 	if input.AnalyticsTotals != nil {
 		analytics.TotalsEnabled = *input.AnalyticsTotals
 	}
+	if input.AnalyticsUmamiEvents != nil {
+		analytics.UmamiEvents = *input.AnalyticsUmamiEvents
+	}
 	if hasAnalyticsProvider && input.AnalyticsProvider != nil {
 		analytics.Provider = strings.ToLower(strings.TrimSpace(*input.AnalyticsProvider))
 	}
@@ -533,7 +538,8 @@ func (s *Server) updatePlatformSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	proposal := store.PlatformSettingsProposal{HostedSignupEnabled: signup, AuditRetentionDays: retention, PreventSearchIndexing: preventSearchIndexing, Mail: currentMail, Auth: authSettings, Analytics: analytics}
-	if !hasSignup && input.AuditRetentionDays == nil && !hasAnyMailField && !hasGoogleEnabled && !hasGoogleClientID && !hasGoogleSecret && !hasClearGoogleSecret && !hasTurnstileEnabled && !hasTurnstileSiteKey && !hasTurnstileSecret && !hasClearTurnstileSecret && !hasAnalyticsEnabled && !hasAnalyticsTotals && !hasAnalyticsProvider && !hasAnalyticsScriptURL && !hasAnalyticsSiteID && !hasPreventSearchIndexing {
+	hasAnyAnalyticsField := hasAnalyticsEnabled || hasAnalyticsTotals || hasAnalyticsUmamiEvents || hasAnalyticsProvider || hasAnalyticsScriptURL || hasAnalyticsSiteID
+	if !hasSignup && input.AuditRetentionDays == nil && !hasAnyMailField && !hasGoogleEnabled && !hasGoogleClientID && !hasGoogleSecret && !hasClearGoogleSecret && !hasTurnstileEnabled && !hasTurnstileSiteKey && !hasTurnstileSecret && !hasClearTurnstileSecret && !hasAnyAnalyticsField && !hasPreventSearchIndexing {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -570,6 +576,9 @@ func (s *Server) updatePlatformSettings(w http.ResponseWriter, r *http.Request) 
 	if input.AnalyticsTotals != nil {
 		s.recordPlatformAudit(r.Context(), store.AuditEvent{Event: "platform.analytics_totals_setting_changed", ActorType: "platform", Metadata: map[string]string{"enabled": strconv.FormatBool(analytics.TotalsEnabled)}})
 	}
+	if input.AnalyticsUmamiEvents != nil {
+		s.recordPlatformAudit(r.Context(), store.AuditEvent{Event: "platform.analytics_umami_events_setting_changed", ActorType: "platform", Metadata: map[string]string{"enabled": strconv.FormatBool(analytics.UmamiEvents)}})
+	}
 	if hasPreventSearchIndexing {
 		s.recordPlatformAudit(r.Context(), store.AuditEvent{Event: "platform.search_indexing_setting_changed", ActorType: "platform", Metadata: map[string]string{"enabled": strconv.FormatBool(preventSearchIndexing)}})
 	}
@@ -599,6 +608,7 @@ func hasMailUpdate(input struct {
 	ClearTurnstileSecret  bool    `json:"clear_turnstile_secret"`
 	AnalyticsEnabled      *bool   `json:"analytics_enabled"`
 	AnalyticsTotals       *bool   `json:"analytics_totals_enabled"`
+	AnalyticsUmamiEvents  *bool   `json:"analytics_umami_events_enabled"`
 	AnalyticsProvider     *string `json:"analytics_provider"`
 	AnalyticsScriptURL    *string `json:"analytics_script_url"`
 	AnalyticsSiteID       *string `json:"analytics_site_id"`

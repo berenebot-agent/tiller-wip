@@ -28,6 +28,7 @@ const (
 	PlatformSettingTurnstileSecret       = "turnstile_secret"
 	PlatformSettingAnalyticsEnabled      = "analytics_enabled"
 	PlatformSettingAnalyticsTotals       = "analytics_totals_enabled"
+	PlatformSettingAnalyticsUmamiEvents  = "analytics_umami_events_enabled"
 	PlatformSettingAnalyticsProvider     = "analytics_provider"
 	PlatformSettingAnalyticsScriptURL    = "analytics_script_url"
 	PlatformSettingAnalyticsSiteID       = "analytics_site_id"
@@ -123,6 +124,7 @@ type PlatformSettingsProposal struct {
 type PlatformAnalyticsSettings struct {
 	Enabled       bool
 	TotalsEnabled bool
+	UmamiEvents   bool
 	Provider      string
 	ScriptURL     string
 	SiteID        string
@@ -173,18 +175,19 @@ func (s *Store) SavePlatformSettings(ctx context.Context, proposal PlatformSetti
 		PlatformSettingMailResendAPIKey: proposal.Mail.ResendAPIKey, PlatformSettingMailBrevoAPIKey: proposal.Mail.BrevoAPIKey,
 		PlatformSettingMailSMTPHost: proposal.Mail.SMTPHost, PlatformSettingMailSMTPPort: proposal.Mail.SMTPPort,
 		PlatformSettingMailSMTPUsername: proposal.Mail.SMTPUsername, PlatformSettingMailSMTPPassword: proposal.Mail.SMTPPassword,
-		PlatformSettingMailSMTPMode:       proposal.Mail.SMTPMode,
-		PlatformSettingGoogleEnabled:      boolString(proposal.Auth.GoogleEnabled),
-		PlatformSettingGoogleClientID:     proposal.Auth.GoogleClientID,
-		PlatformSettingGoogleClientSecret: proposal.Auth.GoogleClientSecret,
-		PlatformSettingTurnstileEnabled:   boolString(proposal.Auth.TurnstileEnabled),
-		PlatformSettingTurnstileSiteKey:   proposal.Auth.TurnstileSiteKey,
-		PlatformSettingTurnstileSecret:    proposal.Auth.TurnstileSecret,
-		PlatformSettingAnalyticsEnabled:   boolString(proposal.Analytics.Enabled),
-		PlatformSettingAnalyticsTotals:    boolString(proposal.Analytics.TotalsEnabled),
-		PlatformSettingAnalyticsProvider:  proposal.Analytics.Provider,
-		PlatformSettingAnalyticsScriptURL: proposal.Analytics.ScriptURL,
-		PlatformSettingAnalyticsSiteID:    proposal.Analytics.SiteID,
+		PlatformSettingMailSMTPMode:         proposal.Mail.SMTPMode,
+		PlatformSettingGoogleEnabled:        boolString(proposal.Auth.GoogleEnabled),
+		PlatformSettingGoogleClientID:       proposal.Auth.GoogleClientID,
+		PlatformSettingGoogleClientSecret:   proposal.Auth.GoogleClientSecret,
+		PlatformSettingTurnstileEnabled:     boolString(proposal.Auth.TurnstileEnabled),
+		PlatformSettingTurnstileSiteKey:     proposal.Auth.TurnstileSiteKey,
+		PlatformSettingTurnstileSecret:      proposal.Auth.TurnstileSecret,
+		PlatformSettingAnalyticsEnabled:     boolString(proposal.Analytics.Enabled),
+		PlatformSettingAnalyticsTotals:      boolString(proposal.Analytics.TotalsEnabled),
+		PlatformSettingAnalyticsUmamiEvents: boolString(proposal.Analytics.UmamiEvents),
+		PlatformSettingAnalyticsProvider:    proposal.Analytics.Provider,
+		PlatformSettingAnalyticsScriptURL:   proposal.Analytics.ScriptURL,
+		PlatformSettingAnalyticsSiteID:      proposal.Analytics.SiteID,
 	}
 	for key, value := range values {
 		if value == SecretUnchanged {
@@ -271,7 +274,7 @@ func (s *Store) GetPlatformAuthSettings(ctx context.Context) (PlatformAuthSettin
 func (s *Store) GetPlatformAnalyticsSettings(ctx context.Context) (PlatformAnalyticsSettings, error) {
 	keys := []string{
 		PlatformSettingAnalyticsEnabled, PlatformSettingAnalyticsTotals, PlatformSettingAnalyticsProvider,
-		PlatformSettingAnalyticsScriptURL, PlatformSettingAnalyticsSiteID,
+		PlatformSettingAnalyticsScriptURL, PlatformSettingAnalyticsSiteID, PlatformSettingAnalyticsUmamiEvents,
 	}
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(keys)), ",")
 	args := make([]any, 0, len(keys))
@@ -296,9 +299,11 @@ func (s *Store) GetPlatformAnalyticsSettings(ctx context.Context) (PlatformAnaly
 	}
 	enabled := values[PlatformSettingAnalyticsEnabled]
 	totalsEnabled := values[PlatformSettingAnalyticsTotals]
+	umamiEvents := values[PlatformSettingAnalyticsUmamiEvents]
 	return PlatformAnalyticsSettings{
 		Enabled:       enabled == "1" || strings.EqualFold(enabled, "true"),
 		TotalsEnabled: totalsEnabled == "1" || strings.EqualFold(totalsEnabled, "true"),
+		UmamiEvents:   umamiEvents == "1" || strings.EqualFold(umamiEvents, "true"),
 		Provider:      values[PlatformSettingAnalyticsProvider],
 		ScriptURL:     values[PlatformSettingAnalyticsScriptURL],
 		SiteID:        values[PlatformSettingAnalyticsSiteID],

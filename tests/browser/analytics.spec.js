@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { createHash } = require('node:crypto');
 
 // Analytics is hosted-only, but the browser harness runs a local-mode router.
 // These specs therefore mock `/api/runtime` (and the hosted endpoints) to drive
@@ -7,10 +8,7 @@ const { test, expect } = require('@playwright/test');
 const SCRIPT_URL = 'https://analytics.example.com/script.js';
 const SITE_ID = 'site-1';
 
-// analyticsFrame is the sandboxed iframe the console mounts once consent is
-// given. Since d1ffd20 the vendor script is loaded inside that frame rather
-// than into the application document, so the frame — not a <script> in the
-// page — is the observable that proves analytics loaded.
+// The console mounts the sandboxed iframe once consent is given.
 const analyticsFrame = page => page.locator('iframe[data-tiller-analytics]');
 
 async function mockHostedAnalytics(page, { enabled = true } = {}) {
@@ -21,14 +19,29 @@ async function mockHostedAnalytics(page, { enabled = true } = {}) {
     contentType: 'application/json',
     body: JSON.stringify(enabled ? { enabled: true, provider: 'umami', script_url: SCRIPT_URL, site_id: SITE_ID } : { enabled: false }),
   }));
-  // The local-mode CSP blocks the third-party origin, so the vendor script is
-  // created but never fetches. Fulfil it anyway so no request dangles.
-  await page.route('https://analytics.example.com/**', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* analytics */' }));
+  // Reproduce the hosted frame response policy on the local-mode harness.
+  await page.route('**/analytics-frame.html?*', async route => {
+    const response = await route.fetch();
+    const script = (await response.text()).match(/<script>([\s\S]*?)<\/script>/)[1];
+    const hash = createHash('sha256').update(script).digest('base64');
+    await route.fulfill({ response, headers: {
+      ...response.headers(),
+      'x-frame-options': 'SAMEORIGIN',
+      'content-security-policy': `default-src 'none'; script-src 'sha256-${hash}' https://analytics.example.com; frame-ancestors 'self'; sandbox allow-scripts`,
+    } });
+  });
+  await page.route(SCRIPT_URL, route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.umami = { track: update => {
+      const payload = update({ url: location.href });
+      document.documentElement.dataset.trackedPage = payload.url;
+    } };`,
+  }));
 }
 
 test('analytics script loads only after consent is accepted', async ({ page }) => {
   await mockHostedAnalytics(page, { enabled: true });
-  await page.goto('/');
+  await page.goto('/login?example=discarded');
 
   const banner = page.locator('#analytics-consent');
   await expect(banner).toBeVisible();
@@ -37,7 +50,7 @@ test('analytics script loads only after consent is accepted', async ({ page }) =
   await page.locator('#analytics-accept').click();
   await expect(banner).toBeHidden();
   // Analytics never run in the application document: the vendor script lives in
-  // a sandboxed, opaque-origin frame (see analytics-frame.js), so the console
+  // a sandboxed, opaque-origin frame, so the console
   // document itself must carry no analytics script at all.
   await expect(page.locator('script[data-tiller-analytics]')).toHaveCount(0);
   const frame = analyticsFrame(page);
@@ -50,6 +63,8 @@ test('analytics script loads only after consent is accepted', async ({ page }) =
   // same-origin, no popups, no top navigation.
   expect(await frame.getAttribute('sandbox')).toBe('allow-scripts');
   expect(await frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+  const document = page.frameLocator('iframe[data-tiller-analytics]').locator('html');
+  await expect(document).toHaveAttribute('data-tracked-page', '/login');
 });
 
 test('declining is remembered and no analytics script is loaded', async ({ page }) => {
@@ -90,7 +105,7 @@ test('platform admin loads and saves analytics settings', async ({ page }) => {
   const settings = {
     hosted_signup_enabled: true,
     audit_retention_days: 30,
-    analytics: { enabled: true, provider: 'umami', script_url: SCRIPT_URL, site_id: SITE_ID },
+    analytics: { enabled: true, umami_events_enabled: true, provider: 'umami', script_url: SCRIPT_URL, site_id: SITE_ID },
   };
   await page.route('**/api/runtime', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mode: 'hosted' }) }));
   await page.route('**/api/analytics/options', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false }) }));
@@ -111,15 +126,19 @@ test('platform admin loads and saves analytics settings', async ({ page }) => {
   await expect(form.locator('[name="analytics_provider"]')).toHaveValue('umami');
   await expect(form.locator('[name="analytics_script_url"]')).toHaveValue(SCRIPT_URL);
   await expect(form.locator('[name="analytics_site_id"]')).toHaveValue(SITE_ID);
+  const sendPageLoads = form.getByRole('checkbox', { name: 'Send page loads to Umami' });
+  await expect(sendPageLoads).toBeChecked();
 
   await form.locator('[name="analytics_provider"]').selectOption('plausible');
+  await expect(sendPageLoads).toBeHidden();
   await form.locator('[name="analytics_script_url"]').fill('https://plausible.example.com/js/script.js');
   await form.locator('[name="analytics_site_id"]').fill('tiller.example.com');
   await form.getByRole('button', { name: 'Save analytics settings' }).click();
 
-  await expect.poll(() => saved).not.toBeNull();
+  await expect.poll(() => saved?.analytics_provider).toBe('plausible');
   expect(saved).toMatchObject({
     analytics_enabled: true,
+    analytics_umami_events_enabled: false,
     analytics_provider: 'plausible',
     analytics_script_url: 'https://plausible.example.com/js/script.js',
     analytics_site_id: 'tiller.example.com',

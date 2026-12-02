@@ -199,12 +199,12 @@ value and save; leave it blank to keep the stored value. Use the explicit
 
 ## Hosted analytics
 
-Platform Settings has separate switches for server totals and optional browser
-analytics. Both are off by default. Server totals cover all visitors when
-enabled, regardless of their browser analytics choice. Review the applicable
-privacy and consent requirements and update the published Privacy Policy before
-enabling either option. Describe the data collected, its purpose, retention,
-and any analytics vendor that receives data.
+Platform Settings has separate switches for server totals, Umami page-load
+events, and optional browser analytics. All are off by default. Server totals
+cover all visitors when enabled, regardless of their browser analytics choice.
+Review the applicable privacy and consent requirements and update the published
+Privacy Policy before enabling analytics. Describe the data collected, its
+purpose, retention, and any analytics vendor that receives data.
 
 The server counts successful HTML GETs for `/` and `/login` together and for
 `/legal/privacy` and `/legal/terms` individually. It also counts successful
@@ -216,6 +216,15 @@ and repeat loads. Collection is best effort if the database is busy. The totals
 include the home page when it is served from the optional custom site. This
 feature runs only in hosted mode.
 
+**Send page loads to Umami** uses the same script URL and site ID as the
+browser integration. With server counting enabled, Tiller sends a
+`tiller_page_load` custom event for each counted page load regardless of
+browser consent. It sends the configured public URL with the fixed page path
+and category. Tiller forwards no visitor headers or identifiers. Read the
+custom event count on its own for traffic across all visitors. Umami can
+attribute server events to a session based on the collector request. Delivery
+is best effort, so use Tiller's Platform Overview for the first-party totals.
+
 Optional browser analytics on the hosted app loads only after a visitor accepts
 the consent banner. The vendor script runs outside
 the console document: it is mounted in `/analytics-frame.html`, embedded as a
@@ -226,10 +235,9 @@ analytics origin is added only to that frame's Content-Security-Policy; the
 console keeps `script-src 'self'` and `connect-src 'self'`. A compromised
 analytics vendor therefore cannot act as a signed-in user.
 
-One visible consequence of the frame boundary: the vendor sees the frame URL
-(`/analytics-frame.html`) rather than the console route. Providers that derive
-the page path from the script's own URL will report that path; set the path
-explicitly in the vendor's site settings if you need per-view breakdowns.
+Tiller gives Umami the hosted page path with query parameters and fragments
+omitted. Other providers that derive the page path inside the frame may report
+`/analytics-frame.html`.
 
 ## Hosted telemetry and feedback
 

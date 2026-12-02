@@ -114,6 +114,7 @@ type Server struct {
 	// notifications. It has a short timeout so a slow webhook can never
 	// materially delay an inference request.
 	notifyClient *http.Client
+	umamiEvents  chan umamiPageLoad
 	// notifyCooldownMu guards notifyLastSent, the in-memory successful-delivery
 	// times and suppression deadlines used to throttle events, plus in-flight
 	// reservations that prevent concurrent duplicate delivery.
@@ -230,6 +231,7 @@ type Server struct {
 	// platformAnalyticsMu and refreshed at boot and whenever settings are saved.
 	platformAnalyticsMu sync.RWMutex
 	platformAnalytics   store.PlatformAnalyticsSettings
+	umamiDestination    umamiDestination
 	platformNoIndex     atomic.Bool
 	// telemetry is the opt-in QuollCall integration (nil when not injected);
 	// telemetryCounters always exists so the proxy path records unconditionally.
@@ -551,6 +553,12 @@ func New(cfg config.Config, db *database.DB, logger *slog.Logger, opts ...server
 }
 func (s *Server) StartBackground(ctx context.Context) {
 	s.backgroundCtx = ctx
+	if s.config.Mode == config.ModeHosted {
+		s.umamiEvents = make(chan umamiPageLoad, 64)
+		client := hostednet.NewClient(3 * time.Second)
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		go s.sendUmamiPageLoads(ctx, client)
+	}
 	if err := s.storeHandle().ReconcileActivityCleanup(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("activity cleanup reconciliation failed", "error_class", fmt.Sprintf("%T", err))
 	}
@@ -1440,7 +1448,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			if s.platformPreventSearchIndexing() {
 				w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 			}
-			csp = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-src https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+			csp = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 			// The operator's analytics origin is deliberately NOT added to this
 			// document's policy. Third-party analytics runs in the
 			// /analytics-frame.html sandboxed iframe, which receives its own

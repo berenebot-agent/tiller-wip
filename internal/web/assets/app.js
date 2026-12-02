@@ -4742,6 +4742,7 @@ function mountAnalyticsFrame(options) {
   params.set('src', options.script_url);
   if (options.provider) params.set('provider', options.provider);
   if (options.site_id) params.set('site', options.site_id);
+  if (options.provider === 'umami') params.set('page', location.pathname);
   const frame = document.createElement('iframe');
   // allow-scripts only: no allow-same-origin, no allow-popups, no
   // allow-top-navigation, no allow-forms, no allow-modals.
@@ -5080,6 +5081,7 @@ async function loadPlatformAnalytics() {
   const settings = await api('/api/platform/settings');
   const form = $('#platform-analytics-form');
   form.elements.analytics_totals_enabled.checked = !!settings.analytics?.totals_enabled;
+  form.elements.analytics_umami_events_enabled.checked = !!settings.analytics?.umami_events_enabled;
   form.elements.analytics_enabled.checked = !!settings.analytics?.enabled;
   form.elements.analytics_provider.value = settings.analytics?.provider || 'umami';
   form.elements.analytics_script_url.value = settings.analytics?.script_url || '';
@@ -5088,13 +5090,12 @@ async function loadPlatformAnalytics() {
   $('#platform-analytics-error').textContent = '';
 }
 
-// applyAnalyticsProviderVisibility hides the site ID field for the custom
-// provider, which carries no provider-specific data attribute.
 function applyAnalyticsProviderVisibility(provider) {
   const form = $('#platform-analytics-form');
   if (!form) return;
   const label = form.elements.analytics_site_id.closest('label');
   if (label) label.hidden = provider === 'custom';
+  $('#analytics-umami-events-settings').hidden = provider !== 'umami';
 }
 
 async function loadPlatformMail() {
@@ -5371,6 +5372,7 @@ $('#platform-analytics-form').addEventListener('submit', async event => {
   const form = new FormData(event.currentTarget);
   const payload = {
     analytics_totals_enabled: form.get('analytics_totals_enabled') === 'on',
+    analytics_umami_events_enabled: form.get('analytics_provider') === 'umami' && form.get('analytics_umami_events_enabled') === 'on',
     analytics_enabled: form.get('analytics_enabled') === 'on',
     analytics_provider: form.get('analytics_provider'),
     analytics_script_url: form.get('analytics_script_url'),
