@@ -91,8 +91,12 @@ type Config struct {
 	ConsoleRequestsPerMinute int
 	AdminSessionTTL          time.Duration
 	DataDir                  string
-	ListenAddr               string
-	TrustedProxies           []netip.Prefix
+	// TelemetryDeployment is the optional deployment-method label sent with
+	// opt-in telemetry (env TILLER_TELEMETRY_DEPLOYMENT; the image sets
+	// "docker"). An invalid label is omitted with a warning.
+	TelemetryDeployment string
+	ListenAddr          string
+	TrustedProxies      []netip.Prefix
 	// MaxSignups caps the number of hosted accounts that self-service signup
 	// can create. 0 means no cap. Set with TILLER_MAX_SIGNUPS. Best-effort: the
 	// check precedes account creation, so concurrent signups may slightly overshoot.
@@ -173,18 +177,19 @@ func Load() (Config, error) {
 		// Verified keys/sessions are cached in memory and renewed on use, so a
 		// longer window cuts hash-verification CPU with no revocation penalty:
 		// explicit invalidation is independent of the TTL.
-		ClientKeyCacheTTL: 15 * time.Minute,
-		SessionCacheTTL:   5 * time.Minute,
-		DataDir:           envDefault("TILLER_DATA_DIR", "/data"),
-		ListenAddr:        envDefault("TILLER_LISTEN_ADDR", ":8080"),
-		ModelsDevEnabled:  true,
-		LogLevel:          envDefault("TILLER_LOG_LEVEL", "info"),
-		BackupInterval:    6 * time.Hour,
-		BackupRetention:   7 * 24 * time.Hour,
-		MasterKey:         os.Getenv("TILLER_MASTER_KEY"),
-		MasterKeyFile:     os.Getenv("TILLER_MASTER_KEY_FILE"),
-		AdminAPIKey:       os.Getenv("TILLER_ADMIN_API_KEY"),
-		AdminAPIKeyFile:   os.Getenv("TILLER_ADMIN_API_KEY_FILE"),
+		ClientKeyCacheTTL:   15 * time.Minute,
+		SessionCacheTTL:     5 * time.Minute,
+		DataDir:             envDefault("TILLER_DATA_DIR", "/data"),
+		ListenAddr:          envDefault("TILLER_LISTEN_ADDR", ":8080"),
+		ModelsDevEnabled:    true,
+		LogLevel:            envDefault("TILLER_LOG_LEVEL", "info"),
+		BackupInterval:      6 * time.Hour,
+		BackupRetention:     7 * 24 * time.Hour,
+		MasterKey:           os.Getenv("TILLER_MASTER_KEY"),
+		MasterKeyFile:       os.Getenv("TILLER_MASTER_KEY_FILE"),
+		AdminAPIKey:         os.Getenv("TILLER_ADMIN_API_KEY"),
+		AdminAPIKeyFile:     os.Getenv("TILLER_ADMIN_API_KEY_FILE"),
+		TelemetryDeployment: strings.ToLower(strings.TrimSpace(os.Getenv("TILLER_TELEMETRY_DEPLOYMENT"))),
 	}
 	c.Deprecations = append(c.Deprecations, resolveLegacyCredentials(&c)...)
 	servers, err := dnsfallback.ParseServers(os.Getenv("TILLER_DNS_FALLBACK_SERVERS"))

@@ -20,6 +20,7 @@ import (
 	"github.com/tiller-router/tiller-router/internal/hostednet"
 	"github.com/tiller-router/tiller-router/internal/providers/claude"
 	"github.com/tiller-router/tiller-router/internal/providers/codex"
+	"github.com/tiller-router/tiller-router/internal/providers/github"
 )
 
 // Codex uses the Responses API over a subscription-backed OAuth credential.
@@ -1586,11 +1587,7 @@ func ApplyRequestAuth(req *http.Request, provider Instance) {
 		req.Header.Set("User-Agent", claude.UserAgent)
 		req.Header.Set("X-App", "cli")
 	} else if provider.Type == "github-copilot" {
-		token := provider.Credential
-		if value, ok := provider.OAuthProviderData["copilot_token"].(string); ok && value != "" {
-			token = value
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+github.InferenceToken(provider.Credential, provider.OAuthProviderData))
 		req.Header.Set("copilot-integration-id", "vscode-chat")
 		req.Header.Set("editor-version", "vscode/1.85.0")
 		req.Header.Set("editor-plugin-version", "copilot-chat/0.26.7")

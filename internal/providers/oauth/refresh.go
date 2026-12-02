@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -25,6 +26,14 @@ type TokenEndpointError struct {
 
 func (e *TokenEndpointError) Error() string { return e.Err.Error() }
 func (e *TokenEndpointError) Unwrap() error { return e.Err }
+
+// conclusiveReconnect reports whether a reconnect error proves the credential
+// dead without a forced retry. A bare 403 from a token endpoint may be a CDN
+// or bot-protection block, so a background refresh does not persist it.
+func conclusiveReconnect(err error) bool {
+	var endpointErr *TokenEndpointError
+	return !errors.As(err, &endpointErr) || endpointErr.InvalidGrant || endpointErr.Status != http.StatusForbidden
+}
 
 func FailureReason(err error) string {
 	switch {
@@ -118,20 +127,32 @@ func (m *Manager) Current(ctx context.Context, accountID, providerID string, ref
 	if record.RefreshToken == "" {
 		return TokenRecord{}, ErrReconnectRequired
 	}
-	return m.refresh(ctx, accountID, providerID, refresh, false, "")
+	refreshed, err := m.refresh(ctx, accountID, providerID, refresh, false, nil)
+	// A failed early exchange can use the existing token while the same
+	// connection is still active. A disconnect cannot be inferred from an
+	// exchange error, so check the store again before returning a credential.
+	if err != nil && !errors.Is(err, errRefreshSuperseded) && !errors.Is(err, store.ErrOAuthGenerationChanged) &&
+		ctx.Err() == nil && time.Now().Before(*record.ExpiresAt) {
+		current, loadErr := m.get(ctx, accountID, providerID)
+		now := time.Now()
+		if loadErr == nil && current.Generation == record.Generation && Classify(current, now) == AuthConnected &&
+			(current.ExpiresAt == nil || now.Before(*current.ExpiresAt)) {
+			generation, generationErr := m.store.For(accountID).OAuthGeneration(ctx, providerID)
+			if generationErr == nil && generation == current.Generation {
+				return current, nil
+			}
+		}
+	}
+	return refreshed, err
 }
 
-func (m *Manager) ForceRefresh(ctx context.Context, accountID, providerID string, refresh RefreshFunc) (TokenRecord, error) {
-	return m.refresh(ctx, accountID, providerID, refresh, true, "")
+// RefreshRejected recovers from rejection of a specific inference credential.
+// A nil predicate explicitly forces a refresh without checking for rotation.
+func (m *Manager) RefreshRejected(ctx context.Context, accountID, providerID string, refresh RefreshFunc, wasRejected func(TokenRecord) bool) (TokenRecord, error) {
+	return m.refresh(ctx, accountID, providerID, refresh, true, wasRejected)
 }
 
-// RefreshRejected recovers from rejection of a specific access token. An
-// already completed rotation can satisfy a caller holding the old token.
-func (m *Manager) RefreshRejected(ctx context.Context, accountID, providerID string, refresh RefreshFunc, rejected string) (TokenRecord, error) {
-	return m.refresh(ctx, accountID, providerID, refresh, true, rejected)
-}
-
-func (m *Manager) refresh(ctx context.Context, accountID, providerID string, refresh RefreshFunc, force bool, rejected string) (TokenRecord, error) {
+func (m *Manager) refresh(ctx context.Context, accountID, providerID string, refresh RefreshFunc, force bool, wasRejected func(TokenRecord) bool) (TokenRecord, error) {
 	if refresh == nil {
 		return TokenRecord{}, errors.New("oauth refresh function is required")
 	}
@@ -181,14 +202,14 @@ func (m *Manager) refresh(ctx context.Context, accountID, providerID string, ref
 	//
 	// An explicit force refresh always reaches the token endpoint. Recovery
 	// from rejection can reuse fresh credentials saved by another caller.
-	if loaded && (!force || rejected != "") {
+	if loaded && (!force || wasRejected != nil) {
 		switch Classify(record, time.Now()) {
 		case AuthReconnectRequired:
 			return m.finish(key, call, record, ErrReconnectRequired)
 		case AuthUnavailable:
 			return m.finish(key, call, record, ErrAuthUnavailable)
 		}
-		if (!force || record.AccessToken != rejected) && !RefreshNeeded(record, time.Now(), m.lead) {
+		if (!force || !wasRejected(record)) && !RefreshNeeded(record, time.Now(), m.lead) {
 			return m.finish(key, call, record, nil)
 		}
 	}
@@ -233,7 +254,7 @@ func (m *Manager) refresh(ctx context.Context, accountID, providerID string, ref
 		if loaded && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			var state AuthState
 			switch {
-			case errors.Is(err, ErrReconnectRequired):
+			case errors.Is(err, ErrReconnectRequired) && (call.forced || call.forcedWaiters > 0 || conclusiveReconnect(err)):
 				state = AuthReconnectRequired
 			case errors.Is(err, ErrAuthUnavailable) && (call.forced || call.forcedWaiters > 0):
 				state = AuthUnavailable

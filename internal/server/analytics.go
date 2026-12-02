@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tiller-router/tiller-router/internal/config"
+	"github.com/tiller-router/tiller-router/internal/hostednet"
 	"github.com/tiller-router/tiller-router/internal/store"
 )
 
@@ -56,6 +57,9 @@ func validateAnalyticsSettings(settings store.PlatformAnalyticsSettings) string 
 	if len(settings.SiteID) > maxAnalyticsSiteIDLen {
 		return "Analytics site ID is too long."
 	}
+	if settings.UmamiEvents && umamiCollectionURL(settings) == "" {
+		return "Sending page loads requires Umami, a public HTTPS script URL, and a site ID."
+	}
 	if !settings.Enabled {
 		return ""
 	}
@@ -71,11 +75,29 @@ func validateAnalyticsSettings(settings store.PlatformAnalyticsSettings) string 
 	return ""
 }
 
+func umamiCollectionURL(settings store.PlatformAnalyticsSettings) string {
+	if settings.Provider != analyticsProviderUmami || strings.TrimSpace(settings.SiteID) == "" {
+		return ""
+	}
+	script, err := url.Parse(settings.ScriptURL)
+	if err != nil || hostednet.ValidateURL(script) != nil {
+		return ""
+	}
+	// The Umami tracker resolves api/send relative to its script directory.
+	return script.ResolveReference(&url.URL{Path: "api/send"}).String()
+}
+
 // setPlatformAnalytics replaces the in-memory analytics cache that feeds the
 // per-response CSP.
 func (s *Server) setPlatformAnalytics(settings store.PlatformAnalyticsSettings) {
 	s.platformAnalyticsMu.Lock()
 	s.platformAnalytics = settings
+	s.umamiDestination = umamiDestination{}
+	if settings.TotalsEnabled && settings.UmamiEvents {
+		if endpoint := umamiCollectionURL(settings); endpoint != "" {
+			s.umamiDestination = umamiDestination{endpoint: endpoint, siteID: settings.SiteID}
+		}
+	}
 	s.platformAnalyticsMu.Unlock()
 }
 
@@ -110,23 +132,26 @@ func (s *Server) analyticsScriptOrigin() (string, bool) {
 // document) with the authenticated application.
 const analyticsFramePath = "/analytics-frame.html"
 
+// This hash authorizes just the inline bootstrap in analytics-frame.html.
+const analyticsFrameScriptHash = "sha256-ssAnZ9TAvw/DMWo4BXkurb/nxR3HWGasdOKQr2o04jM="
+
 // analyticsFrameCSP is the Content-Security-Policy for the analytics frame
 // alone. It is the only policy in the application that names the operator's
 // analytics origin: the console document keeps script-src/connect-src 'self'
 // so a compromised vendor script there cannot reach the API.
 func analyticsFrameCSP(origin string) string {
-	policy := "default-src 'none'; script-src 'self'"
+	script := "script-src 'none'"
 	connect := "connect-src 'none'"
 	img := "img-src 'none'"
 	if origin != "" {
-		policy += " " + origin
+		script = "script-src '" + analyticsFrameScriptHash + "' " + origin
 		connect = "connect-src " + origin
 		img = "img-src " + origin
 	}
 	// sandbox allow-scripts (no allow-same-origin) keeps the document on an
 	// opaque origin even when it is opened top-level, where the embedding
 	// iframe's sandbox attribute does not apply.
-	return policy + "; " + connect + "; " + img + "; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+	return "default-src 'none'; " + script + "; " + connect + "; " + img + "; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
 }
 
 // analyticsFrameInertHTML is served when the requested script does not match
@@ -166,8 +191,7 @@ func (s *Server) analyticsFrame(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(analyticsFrameInertHTML))
 		return
 	}
-	// s.assets serves the embedded analytics-frame.html (and the
-	// analytics-frame.js it loads) with the right content type.
+	// s.assets serves the embedded analytics-frame.html with the right content type.
 	s.assets.ServeHTTP(w, r)
 }
 

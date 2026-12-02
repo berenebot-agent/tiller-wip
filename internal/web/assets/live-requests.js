@@ -285,7 +285,7 @@ export class LiveRequests {
       if (card.dataset.renderKey !== key) {
         this.removeErrorDetails?.(card);
         card.dataset.renderKey = key;
-        card.innerHTML = `<div class="live-activity-top"><strong>${this.h(row.client_name)}</strong><div class="live-request-mobile-route">${this.requestIdentity(row)}<span aria-hidden="true"> → </span>${this.targetHTML(row)}</div></div>${this.chainHTML(row)}`;
+        card.innerHTML = `<div class="live-activity-top"><strong>${this.h(row.client_name)}</strong><div class="live-request-mobile-route">${this.targetHTML(row)}</div></div>${this.chainHTML(row)}`;
       }
       card.classList.toggle('live-row-enter', entering);
       if (card !== cardCursor) cards.insertBefore(card, cardCursor);

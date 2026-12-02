@@ -249,9 +249,9 @@ func TestForceRefreshTransitionsAuthStateOnFailure(t *testing.T) {
 	refreshReconnect := func(context.Context, TokenRecord) (TokenResponse, error) {
 		return TokenResponse{}, ErrReconnectRequired
 	}
-	_, err = manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", refreshReconnect)
+	_, err = manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", refreshReconnect, nil)
 	if !errors.Is(err, ErrReconnectRequired) {
-		t.Fatalf("ForceRefresh error = %v, want ErrReconnectRequired", err)
+		t.Fatalf("RefreshRejected error = %v, want ErrReconnectRequired", err)
 	}
 	record := testToken(t, st, "provider-1")
 	if record.AuthState != AuthReconnectRequired {
@@ -261,9 +261,9 @@ func TestForceRefreshTransitionsAuthStateOnFailure(t *testing.T) {
 	refreshUnavailable := func(context.Context, TokenRecord) (TokenResponse, error) {
 		return TokenResponse{}, ErrAuthUnavailable
 	}
-	_, err = manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", refreshUnavailable)
+	_, err = manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", refreshUnavailable, nil)
 	if !errors.Is(err, ErrAuthUnavailable) {
-		t.Fatalf("ForceRefresh error = %v, want ErrAuthUnavailable", err)
+		t.Fatalf("RefreshRejected error = %v, want ErrAuthUnavailable", err)
 	}
 	record = testToken(t, st, "provider-1")
 	if record.AuthState != AuthUnavailable {
@@ -273,9 +273,9 @@ func TestForceRefreshTransitionsAuthStateOnFailure(t *testing.T) {
 	refreshTransient := func(context.Context, TokenRecord) (TokenResponse, error) {
 		return TokenResponse{}, errors.New("network blip")
 	}
-	_, err = manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", refreshTransient)
+	_, err = manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", refreshTransient, nil)
 	if err == nil {
-		t.Fatal("ForceRefresh expected error, got nil")
+		t.Fatal("RefreshRejected expected error, got nil")
 	}
 	record = testToken(t, st, "provider-1")
 	if record.AuthState != AuthUnavailable {
@@ -285,9 +285,9 @@ func TestForceRefreshTransitionsAuthStateOnFailure(t *testing.T) {
 	refreshOK := func(context.Context, TokenRecord) (TokenResponse, error) {
 		return TokenResponse{AccessToken: "new", RefreshToken: "rotated", ExpiresIn: 3600}, nil
 	}
-	_, err = manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", refreshOK)
+	_, err = manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", refreshOK, nil)
 	if err != nil {
-		t.Fatalf("ForceRefresh success error = %v", err)
+		t.Fatalf("RefreshRejected success error = %v", err)
 	}
 	record = testToken(t, st, "provider-1")
 	if record.AuthState != AuthConnected {
@@ -299,7 +299,7 @@ func TestForceRefreshTransitionsAuthStateOnFailure(t *testing.T) {
 	record, err = manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", func(context.Context, TokenRecord) (TokenResponse, error) {
 		t.Fatal("late rejection of the old token should reuse the saved rotation")
 		return TokenResponse{}, nil
-	}, "old")
+	}, func(record TokenRecord) bool { return record.AccessToken == "old" })
 	if err != nil || record.AccessToken != "new" {
 		t.Fatalf("rejection recovery failed: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestRefreshManagerSkipsRefreshWhenFlightAlreadyCompleted(t *testing.T) {
 	if first.AccessToken != "new" {
 		t.Fatalf("first access token = %q", first.AccessToken)
 	}
-	second, err := manager.refresh(context.Background(), database.LocalAccountID, "provider-1", refresh, false, "")
+	second, err := manager.refresh(context.Background(), database.LocalAccountID, "provider-1", refresh, false, nil)
 	if err != nil {
 		t.Fatalf("second refresh: %v", err)
 	}
@@ -460,7 +460,7 @@ func TestForceRefreshTransientOnContextCancellation(t *testing.T) {
 	refreshCanceled := func(context.Context, TokenRecord) (TokenResponse, error) {
 		return TokenResponse{}, ctx.Err()
 	}
-	_, err = manager.ForceRefresh(ctx, database.LocalAccountID, "provider-1", refreshCanceled)
+	_, err = manager.RefreshRejected(ctx, database.LocalAccountID, "provider-1", refreshCanceled, nil)
 	if err == nil {
 		t.Fatal("expected error from canceled context")
 	}
@@ -495,11 +495,11 @@ func TestOAuthWritersRemainDisconnectedAcrossRaces(t *testing.T) {
 	release := make(chan struct{})
 	refreshDone := make(chan error, 1)
 	go func() {
-		_, refreshErr := manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", func(context.Context, TokenRecord) (TokenResponse, error) {
+		_, refreshErr := manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", func(context.Context, TokenRecord) (TokenResponse, error) {
 			close(started)
 			<-release
 			return TokenResponse{AccessToken: "late", RefreshToken: "late-refresh", ExpiresIn: 3600}, nil
-		})
+		}, nil)
 		refreshDone <- refreshErr
 	}()
 	<-started
@@ -597,8 +597,8 @@ func TestPersistableRefreshErrorRespectsDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := newTestStore(t, db)
-	expired := time.Now().Add(-time.Minute)
-	if err := st.PutOAuthToken(context.Background(), TokenToStore(TokenRecord{ProviderID: "provider-1", AccessToken: "old", RefreshToken: "old-refresh", TokenType: "Bearer", ExpiresAt: &expired, AuthState: AuthConnected, CreatedAt: time.Now(), UpdatedAt: time.Now()})); err != nil {
+	expiresSoon := time.Now().Add(30 * time.Second)
+	if err := st.PutOAuthToken(context.Background(), TokenToStore(TokenRecord{ProviderID: "provider-1", AccessToken: "old", RefreshToken: "old-refresh", TokenType: "Bearer", ExpiresAt: &expiresSoon, AuthState: AuthConnected, CreatedAt: time.Now(), UpdatedAt: time.Now()})); err != nil {
 		t.Fatal(err)
 	}
 	manager := NewManager(store.New(db.SQL), time.Minute, nil)
@@ -655,9 +655,9 @@ func TestRefreshManagerAbandonsStuckCall(t *testing.T) {
 	t.Run("waiter timeout stays retryable", func(t *testing.T) {
 		manager := NewManager(store.New(db.SQL), time.Minute, nil)
 		manager.calls[k] = &refreshCall{done: make(chan struct{}), started: time.Now().Add(time.Second - callWaitTimeout)}
-		_, err := manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", replacement)
+		_, err := manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", replacement, nil)
 		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("ForceRefresh returned %v, want deadline exceeded", err)
+			t.Fatalf("RefreshRejected returned %v, want deadline exceeded", err)
 		}
 		if state := testToken(t, st, "provider-1").AuthState; state != AuthConnected {
 			t.Fatalf("auth state after waiter timeout = %s, want connected", state)
@@ -679,11 +679,11 @@ func TestRefreshManagerAbandonsStuckCall(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			finished := make(chan error, 1)
 			go func() {
-				_, err := manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", func(context.Context, TokenRecord) (TokenResponse, error) {
+				_, err := manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", func(context.Context, TokenRecord) (TokenResponse, error) {
 					close(started)
 					<-release
 					return tc.response, tc.err
-				})
+				}, nil)
 				finished <- err
 			}()
 			defer func() {
@@ -705,7 +705,7 @@ func TestRefreshManagerAbandonsStuckCall(t *testing.T) {
 			manager.mu.Lock()
 			manager.calls[k].started = time.Now().Add(-callWaitTimeout)
 			manager.mu.Unlock()
-			if _, err := manager.ForceRefresh(context.Background(), database.LocalAccountID, "provider-1", replacement); err != nil {
+			if _, err := manager.RefreshRejected(context.Background(), database.LocalAccountID, "provider-1", replacement, nil); err != nil {
 				t.Fatalf("replacement refresh failed: %v", err)
 			}
 		})

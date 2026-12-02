@@ -2,11 +2,15 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -137,6 +141,96 @@ func TestHostedAnalyticsTotals(t *testing.T) {
 	}
 }
 
+func TestHostedUmamiPageLoads(t *testing.T) {
+	t.Parallel()
+	app, _, _ := hostedServerHarness(t, false)
+	papi := hostedPlatformAPI(t, app)
+	app.umamiEvents = make(chan umamiPageLoad, 4)
+	handler := app.Handler()
+	visit := func(method, path string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("User-Agent", "visitor")
+		req.Header.Set("Cookie", "visitor=test")
+		req.Header.Set("X-Forwarded-For", "192.0.2.1")
+		req.Header.Set("Referer", "https://example.com/private")
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	save := func(fields map[string]any, want int) {
+		t.Helper()
+		status, payload, _ := papi.request(http.MethodPut, "/api/platform/settings", fields)
+		if status != want {
+			t.Fatalf("save analytics = %d %v, want %d", status, payload, want)
+		}
+	}
+	save(map[string]any{
+		"analytics_totals_enabled": true, "analytics_provider": "umami",
+		"analytics_script_url": "https://127.0.0.1/script.js", "analytics_site_id": "site-1",
+		"analytics_umami_events_enabled": true,
+	}, http.StatusBadRequest)
+	save(map[string]any{
+		"analytics_totals_enabled": true, "analytics_provider": "umami",
+		"analytics_script_url": "https://analytics.example.com/base/script.js?v=1", "analytics_site_id": "site-1",
+	}, http.StatusNoContent)
+	visit(http.MethodGet, "/")
+	if len(app.umamiEvents) != 0 {
+		t.Fatal("Umami events were sent before the operator enabled them")
+	}
+	save(map[string]any{"analytics_umami_events_enabled": true}, http.StatusNoContent)
+	_, settings, _ := papi.request(http.MethodGet, "/api/platform/settings", nil)
+	analytics, _ := settings["analytics"].(map[string]any)
+	if analytics["umami_events_enabled"] != true || analytics["enabled"] != false {
+		t.Fatalf("analytics settings = %v", analytics)
+	}
+	visit(http.MethodGet, "/login?private=1")
+	visit(http.MethodHead, "/login")
+	visit(http.MethodGet, "/app.js")
+	app.countHostedSignup(context.Background())
+	if len(app.umamiEvents) != 1 {
+		t.Fatalf("queued %d Umami events, want 1", len(app.umamiEvents))
+	}
+	page := <-app.umamiEvents
+	if url := page.destination.endpoint; url != "https://analytics.example.com/base/api/send" {
+		t.Fatalf("collection endpoint = %q", url)
+	}
+	received := make(chan *http.Request, 1)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Clone(r.Context())
+		var got map[string]any
+		want := map[string]any{
+			"type": "event", "payload": map[string]any{
+				"website": "site-1", "name": "tiller_page_load",
+				"url":  "https://tiller.example.com/login",
+				"data": map[string]any{"page": "sign-in"},
+			},
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("collection payload = %v, error = %v", got, err)
+		}
+	}))
+	defer collector.Close()
+	page.destination.endpoint = collector.URL + "/api/send"
+	app.sendUmamiPageLoad(context.Background(), collector.Client(), page)
+	select {
+	case req := <-received:
+		if req.Method != http.MethodPost || req.URL.Path != "/api/send" || req.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("collection request = %s %s %v", req.Method, req.URL, req.Header)
+		}
+		for _, name := range []string{"User-Agent", "Cookie", "X-Forwarded-For", "Referer"} {
+			if req.Header.Get(name) != "" {
+				t.Errorf("collection request contains %s", name)
+			}
+		}
+	default:
+		t.Fatal("mock collector received no event")
+	}
+	save(map[string]any{"analytics_totals_enabled": false}, http.StatusNoContent)
+	visit(http.MethodGet, "/")
+	if len(app.umamiEvents) != 0 {
+		t.Fatal("Umami events were sent with server counting disabled")
+	}
+}
+
 func TestPlatformPreventSearchIndexing(t *testing.T) {
 	t.Parallel()
 	app, _, _ := hostedServerHarness(t, false)
@@ -213,8 +307,9 @@ func TestAnalyticsOriginNeverWidensConsoleCSP(t *testing.T) {
 	}
 
 	// The console document must stay locked down with analytics enabled.
-	_, _, header = papi.request(http.MethodGet, "/api/runtime", nil)
-	csp := header.Get("Content-Security-Policy")
+	resp := rawGet(t, papi, "/")
+	defer resp.Body.Close()
+	csp := resp.Header.Get("Content-Security-Policy")
 	if strings.Contains(csp, "analytics.example.com") {
 		t.Fatalf("console CSP widened with analytics origin: %q", csp)
 	}
@@ -223,6 +318,9 @@ func TestAnalyticsOriginNeverWidensConsoleCSP(t *testing.T) {
 	}
 	if !strings.Contains(csp, "script-src 'self' https://challenges.cloudflare.com") {
 		t.Fatalf("console script-src unexpectedly changed: %q", csp)
+	}
+	if !strings.Contains(csp, "frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com;") {
+		t.Fatalf("console cannot embed the same-origin analytics frame: %q", csp)
 	}
 	if !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "base-uri 'none'") || !strings.Contains(csp, "form-action 'self'") {
 		t.Fatalf("console hardening directives: %q", csp)
@@ -256,7 +354,7 @@ func TestAnalyticsFrameIsIsolated(t *testing.T) {
 		t.Fatalf("analytics frame X-Frame-Options = %q, want SAMEORIGIN", got)
 	}
 	csp := resp.Header.Get("Content-Security-Policy")
-	if !strings.Contains(csp, "script-src 'self' https://analytics.example.com") {
+	if !strings.Contains(csp, "script-src '"+analyticsFrameScriptHash+"' https://analytics.example.com") {
 		t.Fatalf("frame script-src missing analytics origin: %q", csp)
 	}
 	if !strings.Contains(csp, "connect-src https://analytics.example.com") {
@@ -329,9 +427,17 @@ func TestAnalyticsFramePassesStoredSrc(t *testing.T) {
 	enableFrameAnalytics(t, papi, stored)
 
 	q := url.Values{"src": {stored}, "provider": {"umami"}, "site": {"site-1"}}
-	body := frameBody(t, rawGet(t, papi, analyticsFramePath+"?"+q.Encode()))
-	if !strings.Contains(body, `<script src="/analytics-frame.js">`) {
+	resp := rawGet(t, papi, analyticsFramePath+"?"+q.Encode())
+	body := frameBody(t, resp)
+	_, script, found := strings.Cut(body, "<script>")
+	script, _, closed := strings.Cut(script, "</script>")
+	if !found || !closed {
 		t.Fatalf("stored src did not get the script-bearing frame: %q", body)
+	}
+	hash := sha256.Sum256([]byte(script))
+	source := "'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'"
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, source) {
+		t.Fatalf("inline bootstrap is missing from the frame CSP, want %s", source)
 	}
 }
 

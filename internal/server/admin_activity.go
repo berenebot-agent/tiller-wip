@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/csv"
 	"errors"
@@ -235,6 +236,50 @@ func (s *Server) clearActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	s.invalidateUsageAggregates(sc.AccountID())
 	w.WriteHeader(204)
+}
+
+func (s *Server) getActivityStorage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.flushActivity(r.Context()); err != nil {
+		activityReadError(w, err, "Could not load Activity storage.")
+		return
+	}
+	sizes, err := s.scope(r).ActivityStorage(r.Context())
+	if err != nil {
+		activityReadError(w, err, "Could not load Activity storage.")
+		return
+	}
+	writeJSON(w, http.StatusOK, sizes)
+}
+
+func (s *Server) clearActivityStorage(w http.ResponseWriter, r *http.Request) {
+	const failure = "Could not clear Activity storage."
+	category := r.PathValue("category")
+	sc := s.scope(r)
+	var clear func(context.Context) error
+	switch category {
+	case "total":
+		clear = sc.ClearActivity
+	case "errors":
+		clear = sc.ClearActivityErrorBodies
+	case "messages":
+		clear = sc.ClearActivityMessageBodies
+	default:
+		adminError(w, http.StatusNotFound, "not_found", "Activity storage category not found.")
+		return
+	}
+	if err := s.flushActivity(r.Context()); err != nil {
+		activityReadError(w, err, failure)
+		return
+	}
+	if err := clear(r.Context()); err != nil {
+		activityReadError(w, err, failure)
+		return
+	}
+	if category == "total" {
+		s.invalidateUsageAggregates(sc.AccountID())
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // exportClientActivityCSV streams a CSV of the client key's activity, honouring

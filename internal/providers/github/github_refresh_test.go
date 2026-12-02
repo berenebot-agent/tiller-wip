@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,7 +49,7 @@ func TestRefreshCopilot500WithRefreshTokenStaysTransient(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	if err == oauth.ErrReconnectRequired {
+	if errors.Is(err, oauth.ErrReconnectRequired) {
 		t.Fatal("500 should not return ErrReconnectRequired")
 	}
 	// Only the Copilot endpoint should have been called — not the GitHub
@@ -77,7 +78,7 @@ func TestRefreshCopilot401WithNoRefreshTokenReturnsReconnectRequired(t *testing.
 	}
 
 	_, err := Refresh(context.Background(), client, current)
-	if err != oauth.ErrReconnectRequired {
+	if !errors.Is(err, oauth.ErrReconnectRequired) {
 		t.Fatalf("Copilot 401 without refresh token: err = %v, want ErrReconnectRequired", err)
 	}
 }
@@ -170,7 +171,7 @@ func TestRefreshGitHubInvalidGrantReturnsReconnectRequired(t *testing.T) {
 	}
 
 	_, err := Refresh(context.Background(), client, current)
-	if err != oauth.ErrReconnectRequired {
+	if !errors.Is(err, oauth.ErrReconnectRequired) {
 		t.Fatalf("GitHub invalid_grant: err = %v, want ErrReconnectRequired", err)
 	}
 	if requests != 2 {

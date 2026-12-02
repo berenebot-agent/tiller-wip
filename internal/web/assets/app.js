@@ -394,7 +394,7 @@ function showBootSkeleton() { const boot = $('#boot-shell'); if (boot) boot.hidd
 function setSessionHint(on) { try { if (on) localStorage.setItem(UI_SESSION_HINT, '1'); else localStorage.removeItem(UI_SESSION_HINT); } catch { /* storage unavailable */ } }
 function sessionHint() { try { return localStorage.getItem(UI_SESSION_HINT) === '1'; } catch { return false; } }
 function isPlatformRoute(path = location.pathname) { return path === '/platform' || path === '/platform/'; }
-function showLogin() { hideBoot(); $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#login-shell').hidden = false; state.csrf = ''; setSessionHint(false); const platform = runtimeMode === 'hosted' && isPlatformRoute(); const setup = runtimeMode === 'local' && runtimeSetupRequired; authView(platform ? 'platform-login-form' : setup ? 'setup-form' : 'login-form'); const hash = platform || providerFromHash() ? location.hash : ''; history.replaceState(null, '', platform ? `/platform${hash}` : (runtimeMode === 'hosted' ? `/login${hash}` : `/${hash}`)); liveStop(); refreshAuthOptions(); }
+function showLogin() { hideBoot(); $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#login-shell').hidden = false; state.csrf = ''; setSessionHint(false); const platform = runtimeMode === 'hosted' && isPlatformRoute(); const setup = runtimeMode === 'local' && runtimeSetupRequired; authView(platform ? 'platform-login-form' : setup ? 'setup-form' : 'login-form'); const hash = platform || providerFromHash() ? location.hash : ''; history.replaceState(null, '', platform ? `/platform${hash}` : (runtimeMode === 'hosted' ? `/login${hash}` : `/${hash}`)); liveStop(); refreshAuthOptions(); }
 // refreshAuthOptions re-reads what the login card greys in or out (passkey and
 // Google sign-in, signup, Turnstile) and repaints it. The flags it refreshes
 // come from /api/runtime and /api/auth/options, which used to be fetched once in
@@ -442,10 +442,10 @@ function renderIdentity(session) {
   identity.disabled = !hosted;
   identity.title = hosted ? 'Account settings' : '';
 }
-function showApp(session) { hideBoot(); state.csrf = session.csrf_token; setSessionHint(true); renderIdentity(session); $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#app').hidden = false; $('#app-footer').hidden = runtimeMode !== 'hosted'; if (providerFromHash()) { history.replaceState(history.state, '', '/' + location.hash); state.view = 'providers'; } liveStart(); navigate(state.view, { fromLocation: true }); if (runtimeMode === 'hosted') { renderFooterFeedback(); refreshWizardButton(true); loadPlanSnapshot(); } else if (runtimeWizardEnabled) { refreshWizardButton(true); } }
+function showApp(session) { hideBoot(); state.csrf = session.csrf_token; setSessionHint(true); renderIdentity(session); $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true; $('#app').hidden = false; $('#app-footer').hidden = runtimeMode !== 'hosted'; if (providerFromHash()) { history.replaceState(history.state, '', '/' + location.hash); state.view = 'providers'; } liveStart(); navigate(state.view, { fromLocation: true }); if (runtimeMode === 'hosted') { renderFooterFeedback(); refreshWizardButton(true); loadPlanSnapshot(); } else { refreshTelemetryBanner('local'); if (runtimeWizardEnabled) refreshWizardButton(true); } }
 function showAccountDeleteConfirmation({ email, google, passkey = false }) {
   hideBoot();
-  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-google-link-shell').hidden = true;
+  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-google-link-shell').hidden = true;
   $('#account-delete-shell').hidden = false;
   $('#account-delete-confirm-form').hidden = false;
   $('#account-delete-confirm-email').value = '';
@@ -468,7 +468,7 @@ let pendingGoogleLinkSession = null;
 function showGoogleLinkPrompt(session) {
   pendingGoogleLinkSession = session;
   hideBoot();
-  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true;
+  $('#app').hidden = true; $('#login-shell').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; closeFeedback(); $('#account-delete-shell').hidden = true;
   $('#account-google-link-shell').hidden = false;
   $('#account-google-link-error').textContent = '';
   const button = $('#account-google-link-confirm');
@@ -909,7 +909,7 @@ async function probePlatformLogin() {
   }
 }
 
-const PLATFORM_TABS = ['overview', 'users', 'plans', 'mail', 'logs', 'legal', 'settings'];
+const PLATFORM_TABS = ['overview', 'users', 'plans', 'mail', 'logs', 'legal', 'settings', 'telemetry'];
 function platformTabFromHash() {
   const tab = location.hash.replace(/^#\/?/, '').split('/')[0];
   return PLATFORM_TABS.includes(tab) ? tab : 'overview';
@@ -921,6 +921,8 @@ function showPlatformExposure(session) {
   // Accepted for a VPN-restricted console (SECURITY.md), never silent.
   const insecure = $('#platform-insecure-banner');
   if (insecure) insecure.hidden = !session?.console_insecure;
+  // Hosted installation telemetry consent belongs to the platform admin.
+  refreshTelemetryBanner('platform');
 }
 async function selectPlatformTab(tab, { push = true } = {}) {
   if (!PLATFORM_TABS.includes(tab)) tab = 'overview';
@@ -975,7 +977,7 @@ async function navigate(view, { fromLocation = false } = {}) {
     else history.pushState(null, '', desiredHash);
   }
   $$('.view').forEach(panel => panel.classList.toggle('active', panel.id === `view-${view}`)); $$('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === view));
-  try { if (view === 'providers') await loadProviders(); if (view === 'virtual') await loadVirtual(); if (view === 'clients') await loadClients(); if (view === 'activity') { showActivityTab(activityTabFromHash()); await loadActivityView(); } if (view === 'settings') { showSettingsTab(settingsTabFromHash() || settingsTab); await loadSettings(); if (settingsTab === 'account') await loadAccount(); if (settingsTab === 'api') await loadManagementTokens(); } }
+  try { if (view === 'providers') await loadProviders(); if (view === 'virtual') await loadVirtual(); if (view === 'clients') await loadClients(); if (view === 'activity') { showActivityTab(activityTabFromHash()); await loadActivityView(); } if (view === 'settings') { showSettingsTab(settingsTabFromHash() || settingsTab); await loadSettings(); if (settingsTab === 'account') await loadAccount(); if (settingsTab === 'api') await loadManagementTokens(); if (settingsTab === 'privacy') await loadTelemetry('local'); } }
   catch (error) { flash(errorMessage(error), 'error'); }
   if (view !== 'activity') destroyActivityView();
 }
@@ -1360,8 +1362,8 @@ function openProviderDrawer(id, push = true) {
   $('#provider-drawer-meta').textContent = `${provider.available_model_count} available · ${provider.model_count - provider.available_model_count} retired · Refreshed ${date(provider.last_refresh_at)}`;
   $('#add-real-model').disabled = !provider.enabled;
   $('#model-search').value = '';
-  $('#show-retired').checked = true;
-  $('#drawer-show-retired').checked = true;
+  $('#show-retired').checked = false;
+  $('#drawer-show-retired').checked = false;
   $('#provider-drawer').hidden = false;
   $('#provider-drawer').classList.add('open');
   $('#provider-drawer').setAttribute('aria-hidden', 'false');
@@ -2764,14 +2766,14 @@ function requestErrorDetail(row) {
 }
 // requestErrorHTML is the red box for a failed request whose attempt rows were
 // not rendered, plus any request-level error the attempt rows cannot carry.
-// The mobile card carries this box in its footer, so its detail body never
-// repeats it — a failure is shown exactly once per card.
+// It is rendered in the same region as the attempts so the fallback box
+// disappears when the attempt details arrive.
 function requestErrorHTML(row, kind) {
-  if (kind === 'card' || !row.error_text) return '';
+  if (!row.error_text) return '';
   const route = errorRouteLabel(row.resolved_provider, row.resolved_model, row.requested_model);
   const summary = errorClassSummary(row.error_text);
   const hover = [row.error_text, row.error_message, row.latency_ms ? `Latency: ${row.latency_ms} ms` : ''].filter(Boolean).join(' · ');
-  return `<div class="attempt-sequence">${activityErrorBox({ route, summary, detail: requestErrorDetail(row), hover })}</div>`;
+  return `<div class="attempt-sequence${kind === 'card' ? ' history-error' : ''}">${activityErrorBox({ route, summary, detail: requestErrorDetail(row), hover })}</div>`;
 }
 
 // activityDetailHTML is the shared "Resolved" cell / card-detail body. The full
@@ -2784,16 +2786,15 @@ function activityDetailHTML(row, kind) {
   // chains, pre-attempt failures) renders the attempt rows plus a request-level
   // box so the request's own outcome is never dropped.
   const singleAttempt = !row.fallback_used && fixedAttempt && row.attempt_rows <= 1;
-  const showResolved = kind === 'table' || fixedAttempt?.result === 'success' || !row.error_text;
   const previewFallback = row.fallback_used && !row.attempts?.length && fixedAttempt?.result === 'success' &&
     (row.has_request_body || row.has_response_body);
-  const resolved = showResolved && (singleAttempt || previewFallback) ? `<div class="attempt-sequence">${activityAttemptDetails(fixedAttempt, previewFallback ? Math.max(0, (row.attempt_rows || 1) - 1) : 0)}</div>` : '';
+  const resolved = (singleAttempt || previewFallback) ? `<div class="attempt-sequence">${activityAttemptDetails(fixedAttempt, previewFallback ? Math.max(0, (row.attempt_rows || 1) - 1) : 0, row.reasoning_stripped)}</div>` : '';
   const sequence = singleAttempt ? '' : attemptSequence(row);
-  const error = singleAttempt ? '' : requestErrorHTML(row, kind);
+  const hasFailedAttempt = row.attempts?.some(attempt => attempt.result === 'failed');
+  const error = singleAttempt || hasFailedAttempt ? '' : requestErrorHTML(row, kind);
   const loadError = row.attemptsError ? `<div class="attempt-sequence">${activityErrorBox({ route: errorRouteLabel(row.resolved_provider, row.resolved_model, row.requested_model), status: 'details', summary: row.attemptsError, extra: `<button type="button" class="activity-retry" data-activity-retry="${h(row.id)}">Retry</button>` })}</div>` : '';
   const pending = activityNeedsAttempts(row) ? '<span class="activity-detail-pending" aria-hidden="true">…</span>' : '';
-  const reasoning = row.reasoning_stripped ? '<span class="activity-reasoning-warning" title="Unverifiable reasoning history was omitted during protocol translation.">Reasoning history omitted</span>' : '';
-  return `${resolved}${sequence}${error}${reasoning}${loadError}${pending}`;
+  return `${resolved}${sequence}${error}${loadError}${pending}`;
 }
 function resolvedActivity(row) { return activityDetailHTML(row, 'table'); }
 function activityCardDetail(row) { return activityDetailHTML(row, 'card') + `<div class="history-meta">${rowCache(row)}</div>`; }
@@ -2974,11 +2975,11 @@ async function openActivity(client) {
   await loadActivity();
 }
 async function openModelActivity(model, kind) { activityState.kind = kind; activityState.client = null; activityState.modelID = model.id; activityState.modelName = model.canonical_model_id; activityState.offset = 0; activityState.search = ''; $('#activity-search').value = ''; $('#activity-title').textContent = `${model.canonical_model_id} activity`; $('#clear-activity').hidden = true; document.getElementById('activity-client-info')?.remove(); $('#activity-dialog').showModal(); resetActivityScroll(); await loadActivity(); }
-function activityAttemptDetails(attempt, index) {
+function activityAttemptDetails(attempt, index, reasoningStripped = false) {
   const route = `${attempt.provider}/${attempt.model}`;
   const isCooldown = attempt.failure_class === 'cooldown';
   const isSkipped = attempt.result === 'skipped';
-  const status = attempt.http_status ? `HTTP ${attempt.http_status}` : (isCooldown ? 'cooldown' : h(attempt.result));
+  const status = attempt.http_status ? `HTTP ${attempt.http_status}` : (isCooldown ? 'cooldown' : (h(attempt.request_error_text) || h(attempt.result)));
   let cls;
   if (attempt.result === 'success') cls = 'attempt-success';
   else if (attempt.result === 'failed') cls = 'attempt-failed';
@@ -2991,6 +2992,7 @@ function activityAttemptDetails(attempt, index) {
     const parts = [];
     if (attempt.error_message) parts.push(attempt.error_message);
     if (attempt.failure_class) parts.push(`Resolver: ${attempt.failure_class}`);
+    if (attempt.request_error_text) parts.push(`Request error: ${attempt.request_error_text}${attempt.request_error_message ? ` — ${attempt.request_error_message}` : ''}`);
     if (attempt.error_body) parts.push(`Provider error body:\n${attempt.error_body}${attempt.error_body_truncated ? '\n\n[truncated]' : ''}`);
     if (attempt.latency_ms) parts.push(`Latency: ${attempt.latency_ms} ms`);
     clickAttr = ` data-error-key="${registerErrorDetail({ title: `${route} · ${status}`, body: parts.join('\n\n') || (lazy ? '' : '(no error details)'), lazy })}"`;
@@ -3009,7 +3011,8 @@ function activityAttemptDetails(attempt, index) {
     clickAttr = ` data-error-key="${registerErrorDetail({ title: `${route} · skipped`, body: parts.join('\n\n') || 'The target was skipped before an upstream request was made.' })}"`;
     hoverAttr = ` title="${h('Skipped — click for details')}"`;
   }
-  return `<div class="activity-attempt ${cls}"${clickAttr}${hoverAttr}><span class="attempt-number">${String(index + 1).padStart(2, '0')}</span><span class="attempt-route"><code title="${h(route)}">${h(route)}</code></span><span class="attempt-status">${status}</span></div>`;
+  const warning = reasoningStripped ? `<button type="button" class="activity-reasoning-warning" aria-label="Reasoning history omitted" data-error-key="${registerErrorDetail({ title: 'Reasoning history omitted', body: 'Some earlier reasoning could not be translated into the provider’s format and was omitted. The conversation text and tool calls were preserved.' })}">!</button>` : '';
+  return `<div class="activity-attempt ${cls}"${clickAttr}${hoverAttr}><span class="attempt-number">${String(index + 1).padStart(2, '0')}</span><span class="attempt-route"><code title="${h(route)}">${h(route)}</code></span><span class="attempt-status">${status}</span>${warning}</div>`;
 }
 
 // Full error text for failed attempts. The complete string lives here keyed by
@@ -3087,7 +3090,22 @@ $('#error-dialog').addEventListener('close', () => {
   $('#error-body').textContent = '';
   $('#retry-error-bodies').onclick = null;
 });
-  function attemptSequence(row) { if (!row.attempts?.length) return ''; return `<div class="attempt-sequence">${row.attempts.map((attempt, index) => activityAttemptDetails({ ...attempt, lazy: { row, want: attempt.result === 'success' ? ['request', 'response'] : index === 0 ? ['request'] : [] } }, index)).join('')}</div>`; }
+function attemptSequence(row) {
+  if (!row.attempts?.length) return '';
+  const lastFailed = row.attempts.map(attempt => attempt.result).lastIndexOf('failed');
+  const entries = row.attempts.map((attempt, index) => {
+    const finalFailure = index === lastFailed && row.error_text;
+    const want = attempt.result === 'success' ? ['request', 'response'] : [];
+    if (index === 0 && attempt.result !== 'success') want.push('request');
+    if (finalFailure) want.push('response');
+    return activityAttemptDetails({
+      ...attempt,
+      ...(finalFailure ? { request_error_text: errorClassSummary(row.error_text), request_error_message: row.error_message } : {}),
+      lazy: { row, want },
+    }, index, row.reasoning_stripped && index === row.attempts.length - 1);
+  });
+  return `<div class="attempt-sequence">${entries.join('')}</div>`;
+}
  function requestIdentity(row) { const requestedModel = h(row.requested_model); const requestedTitle = h(row.requested_model); if (row.exposed_model && row.exposed_model !== row.requested_model) { return `<code class="model-id activity-requested-model" title="${requestedTitle}">${requestedModel}</code><br><span class="meta-line activity-exposed-model" title="${h(row.exposed_model)}">map &gt; ${h(row.exposed_model)}</span>`; } return `<code class="model-id activity-requested-model" title="${requestedTitle}">${requestedModel}</code>`; }
 function activityRequestID(row) { const id = row.client_request_id || ''; const short = id.length > 8 ? `${id.slice(0, 8)}…` : id; const copyable = id && (window.isSecureContext && navigator.clipboard?.writeText); const attrs = copyable ? ` data-copy-request-id="${h(id)}" role="button" tabindex="0" aria-label="Copy request ID ${h(id)}"` : ''; return `<code class="model-id activity-request-id"${attrs} title="${h(id)}">${h(short)}</code>`; }
 async function copyRequestID(button) { const id = button.dataset.copyRequestId; if (!id) return; if (!(window.isSecureContext && navigator.clipboard?.writeText)) return; try { await navigator.clipboard.writeText(id); const original = button.textContent; button.classList.add('copied'); button.textContent = 'Copied'; setTimeout(() => { button.classList.remove('copied'); button.textContent = original; }, 1200); } catch { const range = document.createRange(); range.selectNodeContents(button); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); button.title = 'Press Ctrl/Cmd+C to copy'; } }
@@ -3098,7 +3116,7 @@ function activityHistoryCard(row, showClient = true) {
   const statusClass = row.http_status >= 200 && row.http_status < 300 ? 'history-success' : 'history-failure';
   const resolved = row.resolved_provider && row.resolved_model ? `${row.resolved_provider}/${row.resolved_model}` : 'No resolved target';
   // Shared detail renderer below includes the request's accounting.
-   return `<article class="history-card" data-activity-row="${h(row.id)}"><div class="history-card-head"><span class="history-status ${statusClass}">${h(status)}</span><time>${h(date(row.created_at))}</time></div>${showClient ? `<strong class="history-client">${h(row.client_name || '')}</strong>` : ''}<div class="history-route"><code>${h(row.requested_model)}</code>${row.exposed_model && row.exposed_model !== row.requested_model ? `<small>map → ${h(row.exposed_model)}</small>` : ''}</div><div class="history-resolution"><span>Resolved</span><strong>${h(resolved)}</strong></div><div class="history-meta"><span>${h(row.protocol)}${row.streaming ? ' · stream' : ''}</span><span>${h(row.latency_ms)} ms</span><span>${row.fallback_used ? 'Fallback' : 'Direct'}</span></div><div data-activity-resolved="${h(row.id)}" data-activity-detail-kind="card">${activityCardDetail(row)}</div><div class="history-footer"><span>${activityRequestID(row)}</span>${row.error_text ? `<div class="history-error">${requestErrorHTML(row, 'table')}</div>` : ''}</div></article>`;
+   return `<article class="history-card" data-activity-row="${h(row.id)}"><div class="history-card-head"><span class="history-status ${statusClass}">${h(status)}</span><time>${h(date(row.created_at))}</time></div>${showClient ? `<strong class="history-client">${h(row.client_name || '')}</strong>` : ''}<div class="history-route"><code>${h(row.requested_model)}</code>${row.exposed_model && row.exposed_model !== row.requested_model ? `<small>map → ${h(row.exposed_model)}</small>` : ''}</div><div class="history-resolution"><span>Resolved</span><strong>${h(resolved)}</strong></div><div class="history-meta"><span>${h(row.protocol)}${row.streaming ? ' · stream' : ''}</span><span>${h(row.latency_ms)} ms</span><span>${row.fallback_used ? 'Fallback' : 'Direct'}</span></div><div data-activity-resolved="${h(row.id)}" data-activity-detail-kind="card">${activityCardDetail(row)}</div><div class="history-footer"><span>${activityRequestID(row)}</span></div></article>`;
 }
  filterInput('#activity-search', value => { activityFeed.setSearch(value); });
 $('#close-activity').onclick = $('#done-activity').onclick = () => $('#activity-dialog').close();
@@ -3192,6 +3210,74 @@ filterInput('#global-activity-search', value => { globalActivityFeed.setSearch(v
 
 let authHeaderDirty = false;
 let authHeaderClear = false;
+let activityStorageBusy = false;
+const activityStoragePath = '/api/admin/activity/storage';
+const activityStorageActions = {
+  total: {
+    action: 'Clear all Activity',
+    copy: 'Permanently delete recorded requests, attempts, and captured bodies for all clients. Usage charts based on this history will reset.',
+    done: 'Activity cleared.',
+  },
+  errors: {
+    action: 'Clear detailed error bodies',
+    copy: 'Permanently delete failed request bodies and upstream error bodies, including fallback attempts. Request and attempt history stays available.',
+    done: 'Detailed error bodies cleared.',
+  },
+  messages: {
+    action: 'Clear message bodies',
+    copy: 'Permanently delete non-error request bodies and all client response bodies. Failed request bodies are cleared under Detailed error logging.',
+    done: 'Message bodies cleared.',
+  },
+};
+
+function formatActivityBytes(bytes) {
+  for (const unit of ['B', 'KiB', 'MiB', 'GiB', 'TiB']) {
+    if (bytes < 1024 || unit === 'TiB') {
+      return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
+    }
+    bytes /= 1024;
+  }
+}
+
+async function refreshActivityStorage(category) {
+  if (runtimeMode === 'hosted' || activityStorageBusy) return;
+  activityStorageBusy = true;
+  const buttons = $$('[data-clear-logs]');
+  const errorBox = $('#activity-storage-error');
+  errorBox.textContent = '';
+  buttons.forEach(button => button.disabled = true);
+  try {
+    if (category) {
+      try {
+        await api(`${activityStoragePath}/${category}`, { method: 'DELETE' });
+        flash(activityStorageActions[category].done);
+      } catch (error) {
+        errorBox.textContent = errorMessage(error);
+      }
+    }
+    const sizes = await api(activityStoragePath);
+    const bytes = { total: sizes.total_bytes, errors: sizes.error_body_bytes, messages: sizes.message_body_bytes };
+    buttons.forEach(button => {
+      const kind = button.dataset.clearLogs;
+      $(`[data-log-size="${kind}"]`).textContent = formatActivityBytes(bytes[kind]);
+      button.disabled = kind === 'total' ? !sizes.has_activity : bytes[kind] === 0;
+    });
+  } catch (error) {
+    if (!errorBox.textContent) errorBox.textContent = errorMessage(error);
+    $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
+  } finally {
+    activityStorageBusy = false;
+  }
+}
+
+$$('[data-clear-logs]').forEach(button => button.addEventListener('click', async () => {
+  const category = button.dataset.clearLogs;
+  const { action, copy } = activityStorageActions[category];
+  if (await confirmAction({ title: `${action}?`, copy: `${copy} Logging preferences stay in effect.`, action })) {
+    await refreshActivityStorage(category);
+  }
+}));
+
 async function loadSettings() {
   $('#backup-card').hidden = runtimeMode === 'hosted';
   const token = ++state.loadToken;
@@ -3374,10 +3460,10 @@ $('#api-tokens-body').addEventListener('click', event => {
 // Settings tabs. Account is gated on hosted/passkeys, Management API on local
 // mode; the others carry the existing config cards. The hash reflects the
 // sub-tab (#settings/<tab>) so deep links work.
-const SETTINGS_TABS = ['account', 'routing', 'logging', 'notifications', 'data', 'api'];
+const SETTINGS_TABS = ['account', 'routing', 'logging', 'notifications', 'data', 'api', 'privacy'];
 let settingsTab = 'routing';
 function showSettingsTab(tab) {
-  if (!SETTINGS_TABS.includes(tab) || (tab === 'account' && !accountTabAvailable()) || false) tab = 'routing';
+  if (!SETTINGS_TABS.includes(tab) || (tab === 'account' && !accountTabAvailable()) || (tab === 'privacy' && runtimeMode === 'hosted')) tab = 'routing';
   settingsTab = tab;
   $$('.settings-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.settingsTab === tab));
   $$('.settings-panel').forEach(panel => { const active = panel.dataset.settingsPanel === tab; panel.classList.toggle('active', active); panel.hidden = !active; });
@@ -3385,7 +3471,12 @@ function showSettingsTab(tab) {
   $('#settings-tab-api').hidden = false;
   // Account and Management API actions save themselves; the shared save bar
   // only applies to the config cards.
-  $('.settings-savebar').hidden = tab === 'account' || tab === 'api' || tab === 'data';
+  $('#settings-tab-privacy').hidden = runtimeMode === 'hosted';
+  $('.settings-savebar').hidden = tab === 'account' || tab === 'api' || tab === 'data' || tab === 'privacy';
+  if (tab === 'logging' && runtimeMode !== 'hosted') {
+    $$('[data-local-log-storage]').forEach(element => element.hidden = false);
+    refreshActivityStorage();
+  }
 }
 // accountTabAvailable reports whether the Settings → Account panel applies:
 // hosted installs always, and local installs only when passkeys are enabled
@@ -3393,12 +3484,13 @@ function showSettingsTab(tab) {
 function accountTabAvailable() {
   return runtimeMode === 'hosted' || runtimePasskeysEnabled;
 }
-$$('.settings-tab').forEach(btn => btn.addEventListener('click', () => { showSettingsTab(btn.dataset.settingsTab); const hash = btn.dataset.settingsTab === 'routing' ? '#settings' : `#settings/${btn.dataset.settingsTab}`; if (location.hash !== hash) history.pushState(null, '', hash); if (btn.dataset.settingsTab === 'account') loadAccount(); if (btn.dataset.settingsTab === 'api') loadManagementTokens(); }));
+$$('.settings-tab').forEach(btn => btn.addEventListener('click', () => { showSettingsTab(btn.dataset.settingsTab); const hash = btn.dataset.settingsTab === 'routing' ? '#settings' : `#settings/${btn.dataset.settingsTab}`; if (location.hash !== hash) history.pushState(null, '', hash); if (btn.dataset.settingsTab === 'account') loadAccount(); if (btn.dataset.settingsTab === 'api') loadManagementTokens(); if (btn.dataset.settingsTab === 'privacy') loadTelemetry('local').catch(error => { $('#telemetry-error').textContent = errorMessage(error, 'Could not load telemetry settings.'); }); }));
 // The Account tab is hidden until the runtime probe reports whether this is a
 // hosted install or a local install with passkeys enabled. applyAccountTabVisibility
 // runs once /api/runtime has been parsed (see initialise()).
 function applyAccountTabVisibility() {
   $('#settings-tab-account').hidden = !accountTabAvailable();
+  $('#settings-tab-privacy').hidden = runtimeMode === 'hosted';
   $('#settings-tab-api').hidden = false;
 }
 
@@ -3606,34 +3698,261 @@ function renderQuotaProvider(snap) {
   return `<div class="plan-row quota-row"><span class="plan-label">${plan}</span><span class="quota-windows">${windows}</span></div>`;
 }
 
-// showFeedback opens the full-width feedback panel inviting users to email us
-// while Tiller Router is in active development.
-function showFeedback() {
-  $('#login-shell').hidden = true; $('#app').hidden = true; $('#platform-shell').hidden = true; $('#legal-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
-  $('#feedback-shell').hidden = false;
-  $('#feedback-shell').scrollTop = 0;
+const feedbackDialog = $('#feedback-dialog');
+let feedbackInfoRequest;
+function showFeedback(event) {
+  if (feedbackDialog.open || feedbackSending) return;
+  const form = $('#feedback-form');
+  form.reset();
+  updateFeedbackCount();
+  form.hidden = true;
+  $('#feedback-error').textContent = '';
+  $('#feedback-status').textContent = '';
+  $('#feedback-loading').hidden = false;
+  $('#feedback-unavailable').hidden = true;
+  $('#feedback-compose').hidden = false;
+  $('#feedback-thanks').hidden = true;
+  $('#feedback-close').hidden = false;
+  event.currentTarget.focus();
+  feedbackDialog.showModal();
+  feedbackDialog.scrollTop = 0;
+  feedbackInfoRequest = new AbortController();
+  loadFeedbackInfo(feedbackInfoRequest.signal);
 }
-// The footer link is built in JS so the label stays in one place with the panel
-// copy. It opens the same feedback panel as the top-bar button.
+function closeFeedback() {
+  feedbackInfoRequest?.abort();
+  feedbackDialog.close();
+}
+function dismissFeedback() {
+  if (!feedbackSending) closeFeedback();
+}
 function renderFooterFeedback() {
-  $('#footer-feedback').innerHTML = '<button class="btn-link" id="open-feedback-footer" type="button">Feedback — tiller-router@hgolabs.com</button>';
+  $('#footer-feedback').innerHTML = '<button class="btn-link" id="open-feedback-footer" type="button" aria-haspopup="dialog">Feedback — tiller-router@hgolabs.com</button>';
   $('#open-feedback-footer').addEventListener('click', showFeedback);
 }
-// Feedback is reachable from the signed-in top bar and (hosted) footer, so
-// closing it returns to the app. showFeedback is never the entry point for an
-// unauthenticated visitor, so there is no login fallback to handle.
 $('#open-feedback').addEventListener('click', showFeedback);
-$('#feedback-back').addEventListener('click', () => {
-  $('#feedback-shell').hidden = true;
-  $('#app').hidden = false;
+$('#open-feedback-mobile').addEventListener('click', showFeedback);
+$('#feedback-close').addEventListener('click', dismissFeedback);
+$('#feedback-cancel').addEventListener('click', dismissFeedback);
+$('#feedback-done').addEventListener('click', closeFeedback);
+feedbackDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  dismissFeedback();
 });
 
+// ---- Privacy & Telemetry (opt-in QuollCall installation telemetry) ----
+// One renderer serves the self-hosted Settings tab (installation admin) and
+// the hosted platform console (platform admin). Hosted tenants never see
+// either: their console has no telemetry route. The consent decision is
+// stored server-side.
+const TELEMETRY_SCOPES = {
+  local: { api: '/api/admin/telemetry', panel: '#telemetry-panel', error: '#telemetry-error' },
+  platform: { api: '/api/platform/telemetry', panel: '#platform-telemetry-panel', error: '#platform-telemetry-error' },
+};
+function telemetryBanner(scope) { return $(`[data-telemetry-banner="${scope}"]`); }
+function telemetryPreviewsHtml(previews) {
+  const block = (key, title, note) => previews?.[key] ? `<h4>${title}</h4><p>${note}</p><pre class="telemetry-preview" data-telemetry-preview="${key}">${h(JSON.stringify(previews[key], null, 2))}</pre>` : '';
+  return block('count', 'Count my install', 'The install identity and basic technical details only. No usage numbers or error counts.')
+    + block('metadata', 'Share usage metadata', 'Everything above plus the feature and error counts listed in the catalogue.');
+}
+function renderTelemetryBanner(scope, status, previews) {
+  const banner = telemetryBanner(scope);
+  if (!banner) return;
+  banner.hidden = !status?.show_banner;
+  $('[data-telemetry-renewal]', banner).hidden = !status?.renewal;
+  const details = $('[data-telemetry-banner-previews]', banner);
+  if (details) {
+    const html = telemetryPreviewsHtml(previews);
+    $('[data-telemetry-banner-preview-body]', details).innerHTML = html ? `<p>Exactly the <code>data</code> object each option would send now, built locally without contacting the collector.</p>${html}` : '';
+    details.hidden = !html;
+  }
+}
+async function refreshTelemetryBanner(scope) {
+  const banner = telemetryBanner(scope);
+  if (!banner) return;
+  try { const view = await api(`${TELEMETRY_SCOPES[scope].api}?banner=1`); renderTelemetryBanner(scope, view.status, view.previews); }
+  catch { banner.hidden = true; }
+}
+function telemetryStatusLabel(st) {
+  if (st.reporting) return [st.level === 1 ? 'Install count only' : 'Usage metadata', 'badge-good'];
+  if (st.state === 'enabled') return ['Enabled, not reporting', 'badge-warn'];
+  if (st.unsaved) return ['Disabled — not saved yet', 'badge-warn'];
+  if (st.state === 'disabled') return ['Disabled', 'badge-neutral'];
+  if (st.renewal) return ['Disabled — renewed consent needed', 'badge-warn'];
+  return ['Disabled — no decision yet', 'badge-neutral'];
+}
+function telemetryInterval(hours) { return hours === 24 ? 'Every 24 hours' : `Every ${hours} hours`; }
+function renderTelemetryPanel(scope, view) {
+  const st = view.status || {};
+  const [label, badge] = telemetryStatusLabel(st);
+  const hosted = scope === 'platform';
+  const warn = text => `<p class="danger-note telemetry-warning">${text}</p>`;
+  const warnings = [
+    !st.available ? warn(`Telemetry is unavailable on this installation${st.unavailable ? `: ${h(st.unavailable)}` : ''}. Nothing is sent automatically and feedback submission is off. The rest of Tiller Router is unaffected.`) : '',
+    st.unsaved ? warn('<b>Your choice to disable telemetry has not been saved.</b> Reporting stopped immediately and nothing more is being sent. Tiller Router removed the stored consent where it could and retries saving the choice every minute and at shutdown. Make the data directory writable. If the server restarts before the choice is saved, check this page and disable telemetry again.') : '',
+    st.held ? warn('<b>Reporting is held off.</b> Telemetry was enabled, but the consent file in the data directory could not be updated when the server started, so a later choice to disable it could not be saved either. Nothing is sent. Make the data directory writable, then choose a sharing option again.') : '',
+    st.renewal ? warn('The data collected has changed since telemetry was enabled, so reporting has stopped until you review the payload below and enable it again.') : '',
+    st.do_not_track ? warn('<b>DO_NOT_TRACK is set</b> in this server\'s environment. Automatic reporting is off regardless of the choice below. Remove the variable and restart to let the choice take effect. Explicit feedback still works.') : '',
+  ].join('');
+  const enabled = st.state === 'enabled' && !st.held;
+  const catalog = (view.catalog || []).map(m => `<tr><td><code>${h(m.Name)}</code></td><td>${h(m.Kind)}</td><td>${h(m.Description)}</td></tr>`).join('');
+  const previews = telemetryPreviewsHtml(view.previews);
+  $(TELEMETRY_SCOPES[scope].panel).innerHTML = `
+    <article class="system-card telemetry-card" data-telemetry-scope="${scope}">
+      <h2>Privacy &amp; Telemetry</h2>
+      <p>Help improve Tiller Router by sharing optional, pseudonymous technical data about ${hosted ? 'this platform' : 'this installation'}. Telemetry is off until you enable it.</p>
+      <p><b>Count my install</b> shares basic technical details. <b>Share usage metadata</b> also includes feature and error counts.</p>
+      <p>Reports never include prompts, responses, credentials, model names, personal account information, logs or billing records. The collector can see the server's IP address and link reports from this installation.</p>
+      ${warnings}
+      <p class="telemetry-status">Status <span class="badge ${badge}" data-telemetry-status>${h(label)}</span></p>
+      <p class="form-error" data-telemetry-action-error role="alert"></p>
+      <div class="setting-actions telemetry-actions">
+        <button class="btn btn-secondary" type="button" data-telemetry-consent="disable"${(st.state === 'disabled' && !st.unsaved) || !st.available ? ' disabled' : ''}>${st.state === 'enabled' ? 'Disable telemetry' : 'Keep disabled'}</button>
+        <button class="btn btn-primary" type="button" data-telemetry-consent="count"${(enabled && st.level === 1) || !st.available ? ' disabled' : ''}>Count my install</button>
+        <button class="btn btn-primary" type="button" data-telemetry-consent="metadata"${(enabled && st.level !== 1) || !st.available ? ' disabled' : ''}>Share usage metadata</button>
+      </div>
+      <details class="telemetry-details">
+        <summary>Reporting details</summary>
+        <dl class="telemetry-facts">
+        <dt>Destination</dt><dd><code>${h(st.collector)}</code> (QuollCall, operated by ${h(st.operator)})</dd>
+        <dt>Frequency</dt><dd>${h(telemetryInterval(st.interval_hours))}. The first report is sent when telemetry is enabled, and one more each time the application version changes.</dd>
+        <dt>Application version</dt><dd><code>${h(st.version || '—')}</code></dd>
+        <dt>Environment</dt><dd><code>${h(st.environment)}</code>${st.deployment ? ` · deployment <code>${h(st.deployment)}</code>` : ''} · platform <code>${h(st.platform)}</code></dd>
+        <dt>DO_NOT_TRACK</dt><dd>${st.do_not_track ? 'Set — automatic reporting is forced off' : 'Not set'}</dd>
+        <dt>Consent policy</dt><dd>Version ${h(st.policy_version)}</dd>
+        </dl>
+      </details>
+    </article>
+    <article class="system-card telemetry-card">
+      <h2>What is sent</h2>
+      <p>Review the data, report preview and privacy policies before choosing what to share.</p>
+      <details class="telemetry-details">
+      <summary>Report contents and metrics</summary>
+      <h3>Excluded from reports</h3>
+      <p>Prompts, completions, system instructions, request or response bodies, tool calls, API keys, provider credentials or URLs, model names, client or tenant identifiers, email addresses, logs and billing records are never included.</p>
+      <h3>With every report</h3>
+      <p>The consent level and policy version, a random session identifier that changes every time the server starts, the environment (<code>self-hosted</code> or <code>hosted</code>), the deployment method when known, the operating system and CPU architecture, process uptime in seconds, and the application metrics below.</p>
+      <h3>Envelope, added only at transmission</h3>
+      <p>Each transmission is wrapped in a signed envelope carrying the product (<code>tiller-router</code>), the application version, a timestamp, a random submission identifier, a proof of work and a signature, plus a <b>persistent pseudonymous installation identifier</b>: a public key generated on the first permitted transmission and stored under the data directory. It lets the collector count installations and link one installation's reports over time, so it is pseudonymous, not anonymous. The collector also sees the server's IP address when it connects.</p>
+      <h3>Application metrics</h3>
+      <p>All values are ${hosted ? 'totals across every account on this platform; nothing is broken down per account, user, client, provider or model' : 'installation-wide totals; nothing is broken down per client, provider or model'}. Gauges are counts read from configuration at report time. Process counters start at zero when the server starts, are kept in memory only and reset on restart. They count from server start whatever the telemetry choice, so the first report after enabling can include activity from before you enabled it; nothing is sent before that. Error counters carry a fixed category, never an error message.</p>
+      <div class="activity-table-shell"><table class="form-table telemetry-catalog"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>${catalog}</tbody></table></div>
+      </details>
+      <details class="telemetry-details">
+      <summary>Preview of each option's report</summary>
+      ${previews ? `<p>Exactly the <code>data</code> object each option would send now, so you can review either one before choosing it. Building a preview does not contact the collector, create an identity or compute a proof of work. The session identifier is shown as zeros, and the envelope fields above are added only at transmission.</p>${previews}` : '<p>No preview is available.</p>'}
+      </details>
+      <details class="telemetry-details">
+      <summary>Withdrawing consent and privacy policies</summary>
+      <p>Disabling telemetry takes effect immediately: it is saved, any report in progress is cancelled where possible, and no further automatic reports are sent. A report the collector already received cannot be recalled; submitted data expires under the collector's retention policy. Feedback sent through the Feedback form is separate and works whether telemetry is on or off.</p>
+      <p><a href="${h(st.privacy_url)}" target="_blank" rel="noopener noreferrer">Tiller Router telemetry and privacy</a> · <a href="${h(st.retention_url)}" target="_blank" rel="noopener noreferrer">QuollCall privacy and retention</a></p>
+      </details>
+    </article>`;
+}
+async function loadTelemetry(scope) {
+  $(TELEMETRY_SCOPES[scope].error).textContent = '';
+  const view = await api(TELEMETRY_SCOPES[scope].api);
+  renderTelemetryPanel(scope, view);
+  renderTelemetryBanner(scope, view.status);
+}
+let telemetryConsentBusy = false;
+async function setTelemetryConsent(scope, consent, source) {
+  if (telemetryConsentBusy) return;
+  telemetryConsentBusy = true;
+  const banner = source.closest('[data-telemetry-banner]');
+  const errorEl = banner ? $('[data-telemetry-banner-error]', banner) : $('[data-telemetry-action-error]', $(TELEMETRY_SCOPES[scope].panel));
+  $$('[data-telemetry-consent]').forEach(b => { b.dataset.wasDisabled = b.disabled ? '1' : ''; b.disabled = true; });
+  if (errorEl) errorEl.textContent = '';
+  try {
+    const view = await api(`${TELEMETRY_SCOPES[scope].api}/consent`, { method: 'POST', body: JSON.stringify({ consent }) });
+    renderTelemetryBanner(scope, view.status);
+  } catch (error) {
+    if (error.data?.status) renderTelemetryBanner(scope, error.data.status);
+    const message = errorMessage(error, 'The telemetry choice could not be saved.');
+    if (banner?.hidden) flash(message, 'error');
+    else if (errorEl) errorEl.textContent = message;
+  } finally {
+    telemetryConsentBusy = false;
+    $$('[data-telemetry-consent]').forEach(b => { b.disabled = b.dataset.wasDisabled === '1'; });
+    const panel = $(TELEMETRY_SCOPES[scope].panel);
+    if (panel && panel.offsetParent !== null) {
+      const keep = $('[data-telemetry-action-error]', panel)?.textContent || '';
+      try { await loadTelemetry(scope); } catch { /* the error line already explains */ }
+      const after = $('[data-telemetry-action-error]', panel);
+      if (after && keep) after.textContent = keep;
+    }
+  }
+}
+document.addEventListener('click', event => {
+  const consent = event.target.closest('[data-telemetry-consent]');
+  const holder = consent?.closest('[data-telemetry-banner], [data-telemetry-scope], #telemetry-panel, #platform-telemetry-panel');
+  if (!holder) return;
+  const scope = holder.dataset.telemetryBanner || holder.dataset.telemetryScope || (holder.id === 'platform-telemetry-panel' ? 'platform' : 'local');
+  setTelemetryConsent(scope, consent.dataset.telemetryConsent, consent);
+});
+// ---- Feedback form ----
+// Submitted to this server (session + CSRF), which relays it to QuollCall.
+// The browser never contacts the collector. Feedback never changes telemetry.
+let feedbackSending = false;
+async function loadFeedbackInfo(signal) {
+  const form = $('#feedback-form');
+  try {
+    const info = await api('/api/admin/feedback', { signal });
+    if (signal.aborted) return;
+    form.hidden = !info.available;
+    const fields = (info.fields || []).map(f => `<code>${h(f.name)}</code> = <code>${h(f.value)}</code>`).join(', ');
+    $('#feedback-context-fields').innerHTML = fields ? `If checked, exactly these fields are sent with your message: ${fields}. Nothing else is attached.` : '';
+    $('#feedback-unavailable').hidden = !!info.available;
+  } catch {
+    if (!signal.aborted) $('#feedback-unavailable').hidden = false;
+  } finally {
+    if (!signal.aborted) $('#feedback-loading').hidden = true;
+  }
+}
+function updateFeedbackCount() {
+  const n = $('#feedback-form').elements.feedback_message.value.length;
+  $('#feedback-message-count').textContent = `${n.toLocaleString()} / 5,000`;
+}
+$('#feedback-form').elements.feedback_message.addEventListener('input', updateFeedbackCount);
+$('#feedback-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (feedbackSending) return;
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const values = new FormData(form);
+  feedbackSending = true;
+  $('#feedback-submit').disabled = true;
+  $('#feedback-close').disabled = true;
+  $('#feedback-cancel').disabled = true;
+  $('#feedback-error').textContent = '';
+  $('#feedback-status').textContent = 'Sending… The first message from an installation can take up to a minute.';
+  try {
+    await api('/api/admin/feedback', { method: 'POST', body: JSON.stringify({
+      type: values.get('feedback_type'), subject: values.get('feedback_subject') || '', message: values.get('feedback_message') || '',
+      reply_email: values.get('feedback_reply_email') || '', include_context: values.get('feedback_include_context') === '1',
+    }) });
+    if (!feedbackDialog.open) return;
+    $('#feedback-compose').hidden = true;
+    $('#feedback-close').hidden = true;
+    $('#feedback-thanks').hidden = false;
+    $('#feedback-done').focus();
+  } catch (error) {
+    // The form keeps everything typed so it can be sent again.
+    $('#feedback-status').textContent = '';
+    $('#feedback-error').textContent = errorMessage(error, 'Your feedback could not be sent. Your message is kept so you can try again.');
+  } finally {
+    feedbackSending = false;
+    $('#feedback-submit').disabled = false;
+    $('#feedback-close').disabled = false;
+    $('#feedback-cancel').disabled = false;
+  }
+});
 // showLegalDocument renders a published legal document in the full-width legal
 // shell. Bodies are plain text (no rich rendering), so they are inserted as
 // textContent with preserved whitespace to avoid any injection path.
 async function showLegalDocument(slug) {
   $('#login-shell').hidden = true; $('#app').hidden = true; $('#platform-shell').hidden = true;
-  $('#feedback-shell').hidden = true; $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
+  closeFeedback(); $('#account-delete-shell').hidden = true; $('#account-google-link-shell').hidden = true;
   $('#legal-shell').hidden = false;
   $('#legal-shell').scrollTop = 0;
   const body = $('#legal-body');
@@ -4450,6 +4769,7 @@ function mountAnalyticsFrame(options) {
   params.set('src', options.script_url);
   if (options.provider) params.set('provider', options.provider);
   if (options.site_id) params.set('site', options.site_id);
+  if (options.provider === 'umami') params.set('page', location.pathname);
   const frame = document.createElement('iframe');
   // allow-scripts only: no allow-same-origin, no allow-popups, no
   // allow-top-navigation, no allow-forms, no allow-modals.
@@ -4656,6 +4976,7 @@ function platformErrorElementID(tab) {
     logs: '#platform-audit-error',
     legal: '#platform-legal-error',
     settings: '#platform-settings-error',
+    telemetry: '#platform-telemetry-error',
   };
   return map[tab] || '';
 }
@@ -4730,6 +5051,7 @@ async function loadPlatformDashboard(tab = state.platformTab) {
   if (tab === 'logs') { await loadPlatformAudit(); return; }
   if (tab === 'legal') { await loadPlatformLegal(); return; }
   if (tab === 'settings') { await Promise.all([loadPlatformSettings(), loadPlatformAnalytics()]); return; }
+  if (tab === 'telemetry') { await loadTelemetry('platform'); return; }
 }
 
 function renderHostedAnalytics(analytics) {
@@ -4786,6 +5108,7 @@ async function loadPlatformAnalytics() {
   const settings = await api('/api/platform/settings');
   const form = $('#platform-analytics-form');
   form.elements.analytics_totals_enabled.checked = !!settings.analytics?.totals_enabled;
+  form.elements.analytics_umami_events_enabled.checked = !!settings.analytics?.umami_events_enabled;
   form.elements.analytics_enabled.checked = !!settings.analytics?.enabled;
   form.elements.analytics_provider.value = settings.analytics?.provider || 'umami';
   form.elements.analytics_script_url.value = settings.analytics?.script_url || '';
@@ -4794,13 +5117,12 @@ async function loadPlatformAnalytics() {
   $('#platform-analytics-error').textContent = '';
 }
 
-// applyAnalyticsProviderVisibility hides the site ID field for the custom
-// provider, which carries no provider-specific data attribute.
 function applyAnalyticsProviderVisibility(provider) {
   const form = $('#platform-analytics-form');
   if (!form) return;
   const label = form.elements.analytics_site_id.closest('label');
   if (label) label.hidden = provider === 'custom';
+  $('#analytics-umami-events-settings').hidden = provider !== 'umami';
 }
 
 async function loadPlatformMail() {
@@ -5077,6 +5399,7 @@ $('#platform-analytics-form').addEventListener('submit', async event => {
   const form = new FormData(event.currentTarget);
   const payload = {
     analytics_totals_enabled: form.get('analytics_totals_enabled') === 'on',
+    analytics_umami_events_enabled: form.get('analytics_provider') === 'umami' && form.get('analytics_umami_events_enabled') === 'on',
     analytics_enabled: form.get('analytics_enabled') === 'on',
     analytics_provider: form.get('analytics_provider'),
     analytics_script_url: form.get('analytics_script_url'),
@@ -5204,7 +5527,10 @@ $('#platform-users-list').addEventListener('click', async event => {
         try {
           const begin = await api('/api/auth/passkey/begin', { method: 'POST', body: '{}' });
           const publicKey = prepGet(begin.options.publicKey || begin.options);
-          const cred = await navigator.credentials.get({ publicKey });
+          const cred = await navigator.credentials.get({ publicKey }).catch(error => {
+            if (error.name === 'NotAllowedError') throw new Error('Passkey sign-in was cancelled or timed out. Please try again.');
+            throw error;
+          });
           if (!cred) throw new Error('No credential returned.');
           const session = await postJSON('/api/auth/passkey/finish', credentialToJSON(cred), begin.challenge_token);
           if (session.pending_google_link) { showGoogleLinkPrompt(session); return; }

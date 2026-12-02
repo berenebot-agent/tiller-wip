@@ -122,7 +122,7 @@ func translateRequestObserved(body []byte, from, to providers.Protocol, model st
 // is never decided by the target: a target whose native protocol is SSE
 // (notably the Codex Responses target) always streams upstream, and those
 // frames are aggregated into a single completion body for such a client (see
-// relayNonstreamFromSSE). Only an explicit `"stream": true` opts into
+// aggregateStreamResponse). Only an explicit `"stream": true` opts into
 // incremental relay.
 // The value is read from the original request body before any translation, so
 // a Codex target's forced upstream `stream:true` never changes the client's
@@ -1298,6 +1298,9 @@ func translateNonstreamResponse(body []byte, incoming, target providers.Protocol
 	chat := responseToChat(source, target, model)
 	switch incoming {
 	case providers.ProtocolChat:
+		if target != providers.ProtocolChat {
+			flattenChatResponseContent(chat)
+		}
 		return json.Marshal(chat)
 	case providers.ProtocolMessages:
 		return json.Marshal(chatResponseToMessages(chat, model))
@@ -1569,6 +1572,7 @@ var errUpstreamStreamError = errors.New("upstream stream reported failure")
 // These fixed markers retain only the failure category, never provider payloads.
 var (
 	errUpstreamStreamIncomplete = errors.New("upstream stream reported an incomplete response")
+	errUpstreamStreamEmpty      = errors.New("upstream stream completed without assistant output")
 	errUpstreamStreamEOF        = errors.New("upstream stream ended before completion")
 	errUpstreamStreamRead       = errors.New("could not read upstream stream")
 )
@@ -1586,6 +1590,8 @@ func translatedStreamFailureClass(err error) string {
 		return "upstream_stream_error"
 	case errors.Is(err, errUpstreamStreamIncomplete):
 		return "upstream_stream_incomplete"
+	case errors.Is(err, errUpstreamStreamEmpty):
+		return "empty_response"
 	case errors.Is(err, errUpstreamStreamEOF):
 		return "upstream_stream_eof"
 	case errors.Is(err, errUpstreamStreamRead):
@@ -1595,46 +1601,40 @@ func translatedStreamFailureClass(err error) string {
 	}
 }
 
-// relayNonstreamFromSSE reads an upstream SSE stream and aggregates it into a
-// single non-streaming JSON response for the client. It exists because a target
-// (e.g. Codex) may be forced to stream upstream while the client sent
-// stream:false; the client must still get one JSON object, never SSE.
-//
-// The SSE is read with the same bounds as the translating relay
-// (maxSSELineBytes / maxAccumulatedTextBytes) via readSSEEvent and
-// canonicalDeltas. Output is the appropriate non-stream shape for the incoming
-// protocol (Chat completion, Messages message, Responses response). Usage is
-// captured for token accounting. An explicit upstream stream error returns an
-// error so the caller can surface an inferenceError.
-func relayNonstreamFromSSE(w http.ResponseWriter, r io.Reader, incoming, target providers.Protocol, model string, usage *usageCapture) error {
+// aggregateStreamResponse builds the client JSON before any response is committed.
+func aggregateStreamResponse(r io.Reader, incoming, target providers.Protocol, model string, usage *usageCapture, requireOutput bool) ([]byte, error) {
 	reader := bufio.NewReader(r)
 	state := &streamState{id: "tiller_" + fmt.Sprint(time.Now().UnixNano()), model: model, reasoningIndex: -1, messageIndex: -1, toolIndex: -1}
-	finish := "stop"
+	finish := ""
+	hasOutput := false
 	for {
 		event, err := readSSEEvent(reader)
 		data := event.Data
+		if target == providers.ProtocolChat && string(data) == "[DONE]" {
+			break
+		}
 		if len(data) > 0 {
-			if string(data) == "[DONE]" {
-				break
-			}
 			var payload map[string]any
 			if json.Unmarshal(data, &payload) == nil {
 				captureStreamUsage(payload, target, usage)
 				deltas, done := canonicalDeltas(event.Name, payload, target, state)
 				for _, delta := range deltas {
-					if delta.Kind == "error" {
-						return errUpstreamStreamError
-					}
-					if delta.Kind == "usage" {
+					switch delta.Kind {
+					case "error":
+						if target == providers.ProtocolResponses && event.Name == "response.incomplete" {
+							return nil, errUpstreamStreamIncomplete
+						}
+						return nil, errUpstreamStreamError
+					case "usage":
 						continue
-					}
-					if delta.Kind == "finish" && delta.Finish != "" {
+					case "finish":
 						finish = delta.Finish
 						continue
 					}
 					if err := state.applyDelta(delta); err != nil {
-						return err
+						return nil, err
 					}
+					hasOutput = hasOutput || probeDeltaHasOutput(delta)
 				}
 				if done {
 					break
@@ -1642,25 +1642,20 @@ func relayNonstreamFromSSE(w http.ResponseWriter, r io.Reader, incoming, target 
 			}
 		}
 		if err != nil {
-			if err == io.EOF {
-				// A stream that ends without [DONE] is accepted as long as it
-				// produced something; a truly empty stream yields an empty
-				// completion, matching the non-streaming contract.
+			// Some Chat providers end after finish_reason without a [DONE] frame.
+			if err == io.EOF && target == providers.ProtocolChat && finish != "" {
 				break
 			}
-			return err
+			return nil, translatedStreamReadError(err)
 		}
 	}
-	body := state.aggregatedNonstreamChat(incoming, model, finish, usage)
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return err
+	if requireOutput && !hasOutput {
+		return nil, errUpstreamStreamEmpty
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	_, err = w.Write(encoded)
-	return err
+	if finish == "" {
+		finish = "stop"
+	}
+	return json.Marshal(state.aggregatedNonstreamChat(incoming, model, finish, usage))
 }
 
 // applyDelta folds a canonical delta into the accumulating stream state, using
@@ -1810,6 +1805,29 @@ func writeNonstreamAsSSE(w io.Writer, incoming providers.Protocol, model string,
 	emit(canonicalDelta{Kind: "finish", Finish: finish})
 	state.completed = true
 	writeStreamDone(w, incoming, state)
+}
+
+// flattenChatResponseContent rewrites the translated choice message's content
+// from the internal part-array form to the string a Chat Completions response
+// must carry (null when only tool calls were returned). Strict clients such as
+// litellm/pydantic reject a parts array in a response.
+func flattenChatResponseContent(chat map[string]any) {
+	for _, rawChoice := range asSlice(chat["choices"]) {
+		choice, _ := rawChoice.(map[string]any)
+		message, _ := choice["message"].(map[string]any)
+		if message == nil {
+			continue
+		}
+		if _, isString := message["content"].(string); isString {
+			continue
+		}
+		text := messageText(message["content"])
+		if text == "" && len(asSlice(message["tool_calls"])) > 0 {
+			message["content"] = nil
+		} else {
+			message["content"] = text
+		}
+	}
 }
 
 // messageText flattens a Chat message content value (string or content-part

@@ -135,6 +135,25 @@ test('passkey sign-in button is hidden on a browser without WebAuthn support', a
   await expect(page.locator('#passkey-signin')).toBeHidden();
 });
 
+test('cancelled passkey sign-in offers a retry without finishing', async ({ page }) => {
+  await installCredentialStub(page);
+  await page.addInitScript(() => {
+    navigator.credentials.get = async () => { throw new DOMException('Browser error with a standards link', 'NotAllowedError'); };
+  });
+  await page.route('**/api/runtime', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mode: 'hosted' }) }));
+  await page.route('**/api/auth/options', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ passkeys_enabled: true }) }));
+  await page.route('**/api/auth/session', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/passkey/begin', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ challenge_token: 'login-token', options: { publicKey: { challenge: CHALLENGE, allowCredentials: [] } } }) }));
+  let finishCalled = false;
+  await page.route('**/api/auth/passkey/finish', route => { finishCalled = true; return route.abort(); });
+
+  await page.goto('/');
+  await page.click('#passkey-signin');
+  await expect(page.locator('#passkey-signin-status')).toHaveText('Passkey sign-in was cancelled or timed out. Please try again.');
+  await expect(page.locator('#passkey-signin')).toBeEnabled();
+  expect(finishCalled).toBe(false);
+});
+
 test('passkey sign-in performs the ceremony and enters the app', async ({ page }) => {
   await installCredentialStub(page);
   await page.route('**/api/runtime', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mode: 'hosted' }) }));

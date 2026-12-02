@@ -141,6 +141,9 @@ test('activity records real inference: success, upstream failure, and ordered fa
     await expect(page.locator('#error-body')).toContainText('Client response body:');
     await page.locator('#done-error').click();
   }
+  const failedCard = page.locator(`#global-activity-cards [data-activity-row="${failure.id}"]`);
+  await expect(failedCard.locator('.attempt-failed .attempt-status')).toHaveText('HTTP 500');
+  await expect(failedCard.locator('.attempt-failed')).toHaveCount(1);
   expect(bodyRequests).toBe(2); // The mobile view reuses the loaded direct request.
   releaseFallbackAttempts();
   await page.unroute(`**/api/admin/activity/${fallback.id}/attempts`);
@@ -166,9 +169,10 @@ test('activity records real inference: success, upstream failure, and ordered fa
   await page.locator('#done-activity').click();
 
   // The previously rendered global view remains mounted when Clients is shown.
-  const globalDetail = page.locator(`#global-activity-body [data-activity-row="${failure.id}"] .activity-error-box`);
+  const globalDetail = page.locator(`#global-activity-body [data-activity-row="${failure.id}"] .attempt-failed`);
   await globalDetail.dispatchEvent('click');
-  await expect(page.locator('#error-body')).toContainText('HTTP status: 500');
+  await expect(page.locator('#error-title')).toContainText('HTTP 500');
+  await expect(page.locator('#error-body')).toContainText('Request error:');
   await page.locator('#done-error').click();
 });
 
@@ -338,9 +342,19 @@ test('activity shows metadata-only reasoning degradation on desktop and mobile',
   }], limit: 20, offset: 0 } }));
   await page.locator('#nav-links').getByRole('link', { name: 'Activity' }).click();
   await page.locator('[data-activity-tab="history"]').click();
-  await expect(page.locator('#global-activity-body .activity-reasoning-warning')).toHaveText('Reasoning history omitted');
+  const desktopWarning = page.locator('#global-activity-body .attempt-success .activity-reasoning-warning');
+  await expect(desktopWarning).toHaveText('!');
+  await desktopWarning.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#error-dialog')).toBeVisible();
+  await expect(page.locator('#error-body')).toContainText('Some earlier reasoning');
+  await page.locator('#close-error').click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.history-card:visible .activity-reasoning-warning')).toHaveText('Reasoning history omitted');
+  const mobileWarning = page.locator('.history-card:visible .attempt-success .activity-reasoning-warning');
+  await expect(mobileWarning).toHaveText('!');
+  await mobileWarning.click();
+  await expect(page.locator('#error-dialog')).toBeVisible();
+  await expect(page.locator('#error-body')).toContainText('Some earlier reasoning');
 });
 
 // Every failure renders as the red error box (model name + status, one-line
@@ -364,11 +378,22 @@ test('activity renders every failure as a clickable error box, not bare text', a
     error_text: 'model_not_found', error_message: 'The requested model was not found or is not configured',
     client_name: 'errbox client', client_request_id: 'errbox-pre', created_at: '2026-01-01T00:00:00Z',
   };
-  await page.route('**/api/admin/activity?*', route => route.fulfill({ json: { data: [fallbackRow, preAttemptRow], limit: 20, offset: 0 } }));
-  await page.route('**/api/admin/activity/*/attempts', route => route.fulfill({ json: { data: [
-    { attempt_number: 1, provider: 'fixture-provider', model: 'mock-model-a', result: 'failed', http_status: 500, failure_class: 'http_500', latency_ms: 90, created_at: '2026-01-01T00:00:00Z' },
-    { attempt_number: 2, provider: 'fixture-provider', model: 'mock-model-b', result: 'success', http_status: 200, latency_ms: 30, created_at: '2026-01-01T00:00:10Z' },
-  ] } }));
+  const exhaustedRow = {
+    ...fallbackRow, id: 'errbox-exhausted', client_request_id: 'errbox-exhausted',
+    http_status: 503, resolved_provider: null, resolved_model: null, has_response_body: true,
+  };
+  await page.route('**/api/admin/activity?*', route => route.fulfill({ json: { data: [fallbackRow, preAttemptRow, exhaustedRow], limit: 20, offset: 0 } }));
+  await page.route('**/api/admin/activity/*/attempts', route => {
+    const url = route.request().url();
+    if (url.includes(preAttemptRow.id)) return route.fulfill({ json: { data: [] } });
+    const exhausted = url.includes(exhaustedRow.id);
+    return route.fulfill({ json: { data: [
+      { attempt_number: 1, provider: 'fixture-provider', model: 'mock-model-a', result: 'failed', http_status: 500, failure_class: 'http_500', latency_ms: 90, created_at: '2026-01-01T00:00:00Z' },
+      { attempt_number: 2, provider: 'fixture-provider', model: 'mock-model-b', result: exhausted ? 'failed' : 'success', http_status: exhausted ? 503 : 200, latency_ms: 30, created_at: '2026-01-01T00:00:10Z' },
+    ] } });
+  });
+  await page.route(`**/api/admin/activity/${exhaustedRow.id}/bodies`, route =>
+    route.fulfill({ json: { response_body: 'Client-facing fallback error' } }));
   await page.locator('#nav-links').getByRole('link', { name: 'Activity' }).click();
   await page.locator('[data-activity-tab="history"]').click();
   await expect(page.locator('#activity-panel-history')).toBeVisible();
@@ -376,18 +401,24 @@ test('activity renders every failure as a clickable error box, not bare text', a
   // No failure may fall back to the old bare red text span.
   await expect(page.locator('#global-activity-body .error-text')).toHaveCount(0);
 
-  // Ordered fallback: the attempt chain renders *and* the request-level failure
-  // keeps its own red box (previously it was silently dropped). Rows are keyed
-  // by request-id, not row text — both stub rows carry the same client name.
+  // Ordered fallback: the request error is included in the failed attempt,
+  // without a duplicate box. Both stub rows carry the same client name.
   const fallbackCells = page.locator('#global-activity-body tr').filter({ has: page.locator('[data-activity-resolved="errbox-fallback"]') });
   await expect(fallbackCells).toHaveCount(1);
-  // The two attempt rows plus the request-level error box (also an .activity-attempt).
-  await expect(fallbackCells.locator('.activity-attempt')).toHaveCount(3);
-  const fallbackBox = fallbackCells.locator('.activity-error-box');
+  await expect(fallbackCells.locator('.activity-attempt')).toHaveCount(2);
+  const fallbackBox = fallbackCells.locator('.attempt-failed');
   await expect(fallbackBox).toHaveCount(1);
-  await expect(fallbackBox.locator('.model-id')).toHaveText('fixture-provider/mock-model-b');
-  await expect(fallbackBox.locator('.attempt-error-summary')).toHaveText('Upstream returned an error');
-  await expect(fallbackBox.locator('.attempt-status')).toHaveText('failed');
+  await expect(fallbackBox.locator('code')).toHaveText('fixture-provider/mock-model-a');
+  await expect(fallbackBox.locator('.attempt-status')).toHaveText('HTTP 500');
+  await fallbackBox.click();
+  await expect(page.locator('#error-body')).toContainText('Request error: Upstream returned an error');
+  await page.locator('#done-error').click();
+
+  const exhaustedDetails = page.locator('#global-activity-body [data-activity-resolved="errbox-exhausted"]');
+  await expect(exhaustedDetails.locator('.attempt-failed')).toHaveCount(2);
+  await exhaustedDetails.locator('.attempt-failed').last().click();
+  await expect(page.locator('#error-body')).toContainText('Client-facing fallback error');
+  await page.locator('#done-error').click();
 
   // Pre-attempt failure: no target resolved, so the box names the requested
   // model and carries the human summary for the class.
@@ -418,5 +449,11 @@ test('activity renders every failure as a clickable error box, not bare text', a
   await expect(card.locator('.history-error .attempt-error-summary')).toHaveText('Model not found');
   await card.locator('.history-error .activity-error-box').click();
   await expect(page.locator('#error-body')).toContainText('model_not_found');
+  await page.locator('#done-error').click();
+
+  const exhaustedCard = page.locator('#global-activity-cards [data-activity-row="errbox-exhausted"]');
+  await expect(exhaustedCard.locator('.attempt-failed')).toHaveCount(2);
+  await exhaustedCard.locator('.attempt-failed').last().click();
+  await expect(page.locator('#error-body')).toContainText('Client-facing fallback error');
   await page.locator('#done-error').click();
 });

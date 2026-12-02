@@ -47,6 +47,13 @@ func TestClientWantsNonStreaming(t *testing.T) {
 	}
 }
 
+// writeCodexTestCompletion matches Codex's streaming-only inference contract.
+func writeCodexTestCompletion(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	writeSSE(w, "response.output_text.delta", map[string]any{"type": "response.output_text.delta", "delta": "ok"})
+	writeSSE(w, "response.completed", map[string]any{"type": "response.completed", "response": map[string]any{"id": "resp-1", "status": "completed"}})
+}
+
 // streamingOnlyTarget serves a Codex Responses provider that only ever answers
 // with SSE, which is the shape that used to leak event frames to a client that
 // had asked for a single JSON object.
@@ -232,5 +239,45 @@ func TestExplicitStreamTrueStillRelaysSSE(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "hello") {
 		t.Fatalf("streamed body lost the upstream delta: %q", raw)
+	}
+}
+
+func TestNonStreamingFallbackWaitsForCompletion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, terminal, class string
+	}{
+		{name: "premature EOF", class: "upstream_stream_eof"},
+		{name: "late provider error", terminal: "data: {\"error\":{\"message\":\"failed\"}}\n\n", class: "upstream_stream_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failA := modelsHandler("model-a", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}`+"\n\n"+tc.terminal)
+			})
+			okB := modelsHandler("model-b", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				// Chat-compatible providers may terminate after finish_reason.
+				_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"complete"},"finish_reason":"stop"}]}`+"\n\n")
+			})
+			api, secret, model, _ := cooldownTestHarness(t, failA, okB)
+			resp, body := clientCall(t, api.base, secret, "/v1/chat/completions", map[string]any{"model": model, "messages": []any{}})
+			choices, _ := body["choices"].([]any)
+			if resp.StatusCode != http.StatusOK || len(choices) != 1 {
+				t.Fatalf("fallback response = %d %v", resp.StatusCode, body)
+			}
+			message := choices[0].(map[string]any)["message"].(map[string]any)
+			if message["content"] != "complete" {
+				t.Fatalf("expected a complete response from the backup target")
+			}
+			status, activity, _ := api.request("GET", "/api/admin/activity", nil)
+			if status != http.StatusOK {
+				t.Fatalf("activity status = %d", status)
+			}
+			row := activity["data"].([]any)[0].(map[string]any)
+			if row["fallback_reason"] != tc.class || row["resolved_provider"] != "provider-b" {
+				t.Fatalf("activity did not record the completed fallback: %v", row)
+			}
+		})
 	}
 }

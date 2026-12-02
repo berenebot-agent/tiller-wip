@@ -33,6 +33,7 @@ import (
 	"github.com/tiller-router/tiller-router/internal/providers"
 	"github.com/tiller-router/tiller-router/internal/providers/oauth"
 	"github.com/tiller-router/tiller-router/internal/store"
+	"github.com/tiller-router/tiller-router/internal/telemetry"
 	buildversion "github.com/tiller-router/tiller-router/internal/version"
 	webassets "github.com/tiller-router/tiller-router/internal/web"
 )
@@ -113,6 +114,7 @@ type Server struct {
 	// notifications. It has a short timeout so a slow webhook can never
 	// materially delay an inference request.
 	notifyClient *http.Client
+	umamiEvents  chan umamiPageLoad
 	// notifyCooldownMu guards notifyLastSent, the in-memory successful-delivery
 	// times and suppression deadlines used to throttle events, plus in-flight
 	// reservations that prevent concurrent duplicate delivery.
@@ -229,7 +231,14 @@ type Server struct {
 	// platformAnalyticsMu and refreshed at boot and whenever settings are saved.
 	platformAnalyticsMu sync.RWMutex
 	platformAnalytics   store.PlatformAnalyticsSettings
+	umamiDestination    umamiDestination
 	platformNoIndex     atomic.Bool
+	// telemetry is the opt-in QuollCall integration (nil when not injected);
+	// telemetryCounters always exists so the proxy path records unconditionally.
+	telemetry         *telemetry.Manager
+	telemetryCounters *telemetry.Counters
+	// feedbackLimiter bounds feedback submissions per person.
+	feedbackLimiter *windowLimiter
 }
 
 // secretsLocked reports whether the recoverable-secret cipher is in the locked
@@ -300,6 +309,8 @@ type serverOptions struct {
 	// default (tests and hash-only paths). Production injects the resolved
 	// master-key cipher via WithSecretCipher.
 	cipher store.SecretCipher
+	// telemetry is the process's telemetry manager (WithTelemetry).
+	telemetry *telemetry.Manager
 }
 
 // WithSecretCipher injects the resolved master-key cipher used to encrypt and
@@ -498,6 +509,12 @@ func New(cfg config.Config, db *database.DB, logger *slog.Logger, opts ...server
 		}
 	}
 	s := &Server{config: cfg, db: db, store: st, secretCipher: options.cipher, clients: clients, tokens: tokens, sessions: sessions, identity: identityStore, authClient: authClient, googleVerifier: hostedauth.NewGoogleVerifier(authClient), turnstileVerifier: hostedauth.NewTurnstileVerifier(authClient), googleFlows: hostedauth.NewFlowStore(), googlePending: hostedauth.NewPendingSignupStore(), googleReauth: map[[32]byte]time.Time{}, linkAuth: map[[32]byte]time.Time{}, passkeyReauth: map[[32]byte]time.Time{}, mailer: mailManager, outbox: outbox, adminAccount: options.adminAccount, secretHasher: options.tokenHasher, providers: providers.NewManager(st, registry, logger), oauthFlows: oauth.NewFlowStore(nil), oauthDevices: map[string]*oauthDeviceState{}, oauthPending: map[string]time.Time{}, logger: logger, assets: assets, notifyClient: notifyClient, notifyLastSent: map[string]notificationCooldownEntry{}, notifyInFlight: map[string]bool{}, notifyAdmittedByAccount: map[string]int{}, notifBudget: budgetFor(cfg.Mode), testNotificationLimiter: newLoginLimiter(1, hostedTestNotificationCooldown, hostedTestNotificationCooldown), loginLimiter: newLoginLimiter(5, 15*time.Minute, 15*time.Minute), providerRefreshLimiter: newLoginLimiter(10, 10*time.Minute, 10*time.Minute), setupLimiter: newLoginLimiter(20, time.Minute, time.Minute), wizardEnabled: cfg.Mode != config.ModeHosted && cfg.TillerUser == "" && cfg.TillerUserPassword == "", userLoginIPLimiter: newLoginLimiter(8, 15*time.Minute, 15*time.Minute), userLoginEmailLimiter: newLoginLimiter(8, 15*time.Minute, 15*time.Minute), emailChangeLimiter: newLoginLimiter(3, time.Hour, time.Hour), signupLimiter: newLoginLimiter(20, time.Hour, time.Hour), signupEmailLimiter: newLoginLimiter(5, time.Hour, time.Hour), recoveryIPLimiter: newLoginLimiter(5, time.Hour, time.Hour), recoveryEmailLimiter: newLoginLimiter(5, time.Hour, time.Hour), authRateLimitHashKey: authRateLimitHashKey, clientSelectorLimiter: newLoginLimiter(20, time.Minute, time.Minute), clientAddressLimiter: newLoginLimiter(40, time.Minute, time.Minute), managementTokenSelectorLimiter: newLoginLimiter(20, time.Minute, time.Minute), managementTokenAddressLimiter: newLoginLimiter(40, time.Minute, time.Minute), dashboardLimiter: newWindowLimiter(consoleBudget(cfg), time.Minute), dashboardHeavyLimiter: newWindowLimiter(dashboardHeavyRequestsPerMinute, time.Minute), dashboardLiveLimiter: newWindowLimiter(dashboardLiveConcurrency, time.Minute), reauthLimiter: newLoginLimiter(reauthMaxFailures, reauthFailureWindow, reauthLockout), oauthStartLimiter: newLoginLimiter(10, time.Minute, time.Minute), oauthCallbackLimiter: newLoginLimiter(10, time.Minute, time.Minute), passkeyBeginLimiter: newLoginLimiter(30, time.Minute, time.Minute), backgroundCtx: context.Background(), lastOutcome: map[string]lastOutcome{}, liveHub: &liveHub{outcomeCh: make(chan outcomeEvent, liveOutcomeBuffer), activityCh: make(chan activityEvent, liveOutcomeBuffer), timings: liveTimings{debounce: liveDebounceInterval, idle: liveIdleInterval, sessionCheck: liveSessionCheckInterval}}, inflight: &inflightTracker{clientStates: map[string]inflightState{}, targetStates: map[string]inflightState{}}, cooldown: newCooldownStore(), bodyReads: bodyReadGate{max: maxConcurrentBodyReads, perKey: maxConcurrentBodyReadsPerAccount}, preAuthBodyReads: bodyReadGate{max: maxConcurrentPreAuthBodyReads}, authBodyReads: bodyReadGate{max: maxConcurrentAuthBodyReads}, platformBodyReads: bodyReadGate{max: maxConcurrentPlatformBodyReads}, usageAgg: map[string]*usageAggEntry{}, usageCacheTTL: usageAggregateTTL}
+	s.telemetry = options.telemetry
+	s.telemetryCounters = options.telemetry.Counters()
+	if s.telemetryCounters == nil {
+		s.telemetryCounters = new(telemetry.Counters)
+	}
+	s.feedbackLimiter = newWindowLimiter(feedbackPerHour, time.Hour)
 	s.inflight.emit = s.liveHub.emitActivity
 	s.liveHub.snapshot = s.buildUsageSnapshot
 	s.quota = providerquota.NewPoller(s.providers.Registry().HTTPClient(), s.hydrateQuotaCredential)
@@ -536,6 +553,12 @@ func New(cfg config.Config, db *database.DB, logger *slog.Logger, opts ...server
 }
 func (s *Server) StartBackground(ctx context.Context) {
 	s.backgroundCtx = ctx
+	if s.config.Mode == config.ModeHosted {
+		s.umamiEvents = make(chan umamiPageLoad, 64)
+		client := hostednet.NewClient(3 * time.Second)
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		go s.sendUmamiPageLoads(ctx, client)
+	}
 	if err := s.storeHandle().ReconcileActivityCleanup(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("activity cleanup reconciliation failed", "error_class", fmt.Sprintf("%T", err))
 	}
@@ -642,6 +665,9 @@ func (s *Server) registerPlatformRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/platform/accounts/{id}/unsuspend", s.requirePlatform(http.HandlerFunc(s.unsuspendAccount)))
 	mux.Handle("POST /api/platform/accounts/{id}/sessions/revoke", s.requirePlatform(http.HandlerFunc(s.revokeAccountSessions)))
 	mux.Handle("DELETE /api/platform/accounts/{id}", s.requirePlatform(http.HandlerFunc(s.deleteAccount)))
+	// Hosted installation telemetry belongs to the platform administrator.
+	mux.Handle("GET /api/platform/telemetry", s.requirePlatform(http.HandlerFunc(s.telemetryStatus)))
+	mux.Handle("POST /api/platform/telemetry/consent", s.requirePlatform(http.HandlerFunc(s.telemetryConsent)))
 	// The operator diagnostics are gated by the platform credential, so they are
 	// registered only on a mux that serves it. Registering them on the public
 	// mux let a console cookie authenticate a customer-origin request, and would
@@ -750,6 +776,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/admin/session", s.login)
 		mux.Handle("GET /api/admin/session", s.requireAdmin(http.HandlerFunc(s.sessionStatus)))
 		mux.Handle("DELETE /api/admin/session", s.requireAdmin(http.HandlerFunc(s.logout)))
+		mux.Handle("GET /api/admin/activity/storage", s.requireAdmin(http.HandlerFunc(s.getActivityStorage)))
+		mux.Handle("DELETE /api/admin/activity/storage/{category}", s.requireAdmin(http.HandlerFunc(s.clearActivityStorage)))
 		// First-run bootstrap: the route exists only while the instance has no
 		// credential at all. Once configured it 404s, so it can never act as a
 		// backdoor. It owns its own same-origin/rate-limit/one-shot write.
@@ -784,7 +812,15 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /api/admin/audit", s.requireUser(http.HandlerFunc(s.accountAudit)))
 	} else {
 		mux.Handle("GET /api/admin/backup/export", s.requireAdmin(http.HandlerFunc(s.exportBackup)))
+		// Self-hosted installation telemetry: the administrator's browser
+		// session only (never a management token). Hosted mode has no such
+		// route, so tenants cannot read or change platform telemetry.
+		mux.Handle("GET /api/admin/telemetry", s.requireAdmin(http.HandlerFunc(s.telemetryStatus)))
+		mux.Handle("POST /api/admin/telemetry/consent", s.requireAdmin(http.HandlerFunc(s.telemetryConsent)))
 	}
+	// Feedback: any signed-in console user, local or hosted tenant.
+	mux.Handle("GET /api/admin/feedback", s.requireAdmin(http.HandlerFunc(s.feedbackInfo)))
+	mux.Handle("POST /api/admin/feedback", s.requireAdmin(http.HandlerFunc(s.feedbackSubmit)))
 	{
 		// Management API token lifecycle (local and hosted; hosted adds step-up,
 		// expiry, tier and count limits in the handlers). Cookie-only by design: an API token
@@ -1412,7 +1448,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			if s.platformPreventSearchIndexing() {
 				w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 			}
-			csp = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-src https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+			csp = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 			// The operator's analytics origin is deliberately NOT added to this
 			// document's policy. Third-party analytics runs in the
 			// /analytics-frame.html sandboxed iframe, which receives its own

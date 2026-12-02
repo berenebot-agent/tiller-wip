@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -705,7 +706,7 @@ func TestTranslateNonstreamReasoning_MessagesUpstream_ClientChat(t *testing.T) {
 	if !containsString(translated, `"reasoning_content":"let me think about this"`) {
 		t.Errorf("reasoning_content lost in Messages upstream->Chat client: %s", translated)
 	}
-	if !containsString(translated, `"text":"the answer is 42"`) {
+	if !containsString(translated, `"content":"the answer is 42"`) {
 		t.Errorf("text content lost in Messages upstream->Chat client: %s", translated)
 	}
 }
@@ -772,7 +773,7 @@ func TestTranslateNonstreamReasoning_ResponsesUpstream_ClientChat(t *testing.T) 
 	if !containsString(translated, `"reasoning_content":"let me think about this"`) {
 		t.Errorf("reasoning_content lost in Responses upstream->Chat client: %s", translated)
 	}
-	if !containsString(translated, `"text":"the answer is 42"`) {
+	if !containsString(translated, `"content":"the answer is 42"`) {
 		t.Errorf("text content lost in Responses upstream->Chat client: %s", translated)
 	}
 }
@@ -920,4 +921,41 @@ func containsString(b []byte, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestTranslateNonstreamChatClientGetsStringContent(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		target providers.Protocol
+		body   string
+	}{
+		"messages":  {providers.ProtocolMessages, `{"id":"msg_1","content":[{"type":"text","text":"O"},{"type":"text","text":"K"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`},
+		"responses": {providers.ProtocolResponses, `{"id":"r1","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`},
+	}
+	for name, tc := range cases {
+		out, err := translateNonstreamResponse([]byte(tc.body), providers.ProtocolChat, tc.target, "m")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got struct {
+			Choices []struct {
+				Message struct {
+					Content any `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if c, ok := got.Choices[0].Message.Content.(string); !ok || c != "OK" {
+			t.Errorf("%s: content = %#v, want string \"OK\"", name, got.Choices[0].Message.Content)
+		}
+	}
+	out, err := translateNonstreamResponse([]byte(`{"id":"m","content":[{"type":"tool_use","id":"c1","name":"f","input":{}}],"stop_reason":"tool_use"}`), providers.ProtocolChat, providers.ProtocolMessages, "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsString(out, `"content":null`) {
+		t.Errorf("tool-call-only content should be null: %s", out)
+	}
 }

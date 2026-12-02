@@ -118,6 +118,46 @@ func TestClaudeCatalogueOAuthRecovery(t *testing.T) {
 	}
 }
 
+func TestCopilotRecoveryReusesRenewedInferenceToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := dbtest.Open(ctx, filepath.Join(t.TempDir(), "router.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := store.New(db.SQL)
+	sc := st.For(database.LocalAccountID)
+	if err := sc.CreateProvider(ctx, store.CreateProviderInput{
+		ID: "copilot-test", Name: "copilot-test", Type: "github-copilot",
+		BaseURL: "https://api.githubcopilot.com", Enabled: true, Protocols: EncodeProtocols([]Protocol{ProtocolChat}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	expiresAt := now.Add(time.Hour)
+	if err := sc.PutOAuthToken(ctx, oauth.TokenToStore(oauth.TokenRecord{
+		ProviderID: "copilot-test", AccessToken: "github-token", RefreshToken: "refresh-token",
+		ProviderData: map[string]any{"copilot_token": "renewed-copilot-token"},
+		ExpiresAt:    &expiresAt, AuthState: oauth.AuthConnected, CreatedAt: now, UpdatedAt: now,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewRegistry()
+	registry.SetHTTPClient(&http.Client{Transport: catalogueTestTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an already-renewed inference credential should be reused")
+		return nil, nil
+	})})
+	m := NewManager(st, registry, nil)
+	provider := Instance{
+		ID: "copilot-test", Type: "github-copilot", Credential: "github-token",
+		OAuthProviderData: map[string]any{"copilot_token": "rejected-copilot-token"},
+	}
+	if err := m.ForceOAuthRefresh(ctx, database.LocalAccountID, &provider); err != nil || provider.OAuthProviderData["copilot_token"] != "renewed-copilot-token" {
+		t.Fatalf("recovery did not reuse the renewed Copilot token: %v", err)
+	}
+}
+
 func TestSafeRefreshErrorDoesNotExposeRequestDetails(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

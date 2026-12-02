@@ -58,7 +58,17 @@ func (m *Manager) ForceOAuthRefresh(ctx context.Context, accountID string, p *In
 	if refresh == nil {
 		return errors.New("not an oauth provider")
 	}
-	record, err := m.oauth.RefreshRejected(ctx, accountID, p.ID, refresh, p.Credential)
+	rejected := p.Credential
+	var wasRejected func(oauth.TokenRecord) bool
+	if p.Type == "github-copilot" {
+		rejected = github.InferenceToken(rejected, p.OAuthProviderData)
+		wasRejected = func(record oauth.TokenRecord) bool {
+			return github.InferenceToken(record.AccessToken, record.ProviderData) == rejected
+		}
+	} else if rejected != "" {
+		wasRejected = func(record oauth.TokenRecord) bool { return record.AccessToken == rejected }
+	}
+	record, err := m.oauth.RefreshRejected(ctx, accountID, p.ID, refresh, wasRejected)
 	if err == nil {
 		p.Credential = record.AccessToken
 		p.OAuthProviderData = record.ProviderData

@@ -9,7 +9,8 @@ modules listed in this repository's `go.mod`.
 
 | Module | Version | License | Upstream notice |
 | --- | --- | --- | --- |
-| `golang.org/x/crypto` | v0.57.0 | BSD-3-Clause | [LICENSE](https://github.com/golang/crypto/blob/master/LICENSE) |
+| `golang.org/x/crypto` | v0.59.0 | BSD-3-Clause | [LICENSE](https://github.com/golang/crypto/blob/master/LICENSE) |
+| `github.com/dellarb/quollcall` (`sdk` and `protocol` packages) | v0.1.0-rc2 | MIT | [sdk/LICENSE](https://github.com/dellarb/quollcall/blob/main/sdk/LICENSE), [protocol/LICENSE](https://github.com/dellarb/quollcall/blob/main/protocol/LICENSE) |
 | `github.com/go-webauthn/webauthn` | v0.18.2 | BSD-3-Clause | [LICENSE](https://github.com/go-webauthn/webauthn/blob/master/LICENSE) |
 | `github.com/go-webauthn/x` | v0.3.1 | BSD-3-Clause | [LICENSE](https://github.com/go-webauthn/x/blob/main/LICENSE) |
 | `github.com/fxamacker/cbor/v2` | v2.9.4 | MIT | [LICENSE](https://github.com/fxamacker/cbor/blob/master/LICENSE) |
@@ -19,22 +20,28 @@ modules listed in this repository's `go.mod`.
 | `github.com/tinylib/msgp` | v1.6.4 | MIT | [LICENSE](https://github.com/tinylib/msgp/blob/master/LICENSE) |
 | `github.com/philhofer/fwd` | v1.2.0 | MIT | [LICENSE](https://github.com/philhofer/fwd/blob/master/LICENSE) |
 | `github.com/x448/float16` | v0.8.4 | MIT | [LICENSE](https://github.com/x448/float16/blob/master/LICENSE) |
-| `modernc.org/sqlite` | v1.39.1 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/sqlite/-/blob/master/LICENSE) |
-| `github.com/dustin/go-humanize` | v1.0.1 | MIT | [LICENSE](https://github.com/dustin/go-humanize/blob/master/LICENSE) |
+| `modernc.org/sqlite` | v1.63.0 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/sqlite/-/blob/master/LICENSE) |
+| `github.com/dustin/go-humanize` | v1.1.0 | MIT | [LICENSE](https://github.com/dustin/go-humanize/blob/master/LICENSE) |
 | `github.com/google/uuid` | v1.6.0 | BSD-3-Clause | [LICENSE](https://github.com/google/uuid/blob/master/LICENSE) |
-| `github.com/mattn/go-isatty` | v0.0.20 | MIT | [LICENSE](https://github.com/mattn/go-isatty/blob/master/LICENSE) |
-| `github.com/ncruces/go-strftime` | v0.1.9 | MIT | [LICENSE](https://github.com/ncruces/go-strftime/blob/main/LICENSE) |
+| `github.com/mattn/go-isatty` | v0.0.24 | MIT | [LICENSE](https://github.com/mattn/go-isatty/blob/master/LICENSE) |
+| `github.com/ncruces/go-strftime` | v1.1.0 | MIT | [LICENSE](https://github.com/ncruces/go-strftime/blob/main/LICENSE) |
 | `github.com/remyoudompheng/bigfft` | 24d4a6f8 | BSD-3-Clause | [LICENSE](https://github.com/remyoudompheng/bigfft/blob/master/LICENSE) |
-| `golang.org/x/exp` | b7579e27df2b | BSD-3-Clause | [LICENSE](https://github.com/golang/exp/blob/master/LICENSE) |
-| `golang.org/x/sys` | v0.48.0 | BSD-3-Clause | [LICENSE](https://github.com/golang/sys/blob/master/LICENSE) |
-| `modernc.org/libc` | v1.66.10 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/libc/-/blob/master/LICENSE) |
+| `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | [LICENSE](https://github.com/golang/sys/blob/master/LICENSE) |
+| `modernc.org/libc` | v1.80.1 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/libc/-/blob/master/LICENSE) |
 | `modernc.org/mathutil` | v1.7.1 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/mathutil/-/blob/master/LICENSE) |
-| `modernc.org/memory` | v1.11.0 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/memory/-/blob/master/LICENSE) |
+| `modernc.org/memory` | v1.12.1 | BSD-3-Clause | [LICENSE](https://gitlab.com/cznic/memory/-/blob/master/LICENSE) |
 
 The go-webauthn modules and their transitive set (CBOR, mapstructure, JWT,
 go-tpm, msgp, fwd, float16) implement passkey (WebAuthn) registration and login.
 Attestation is explicitly not requested and no extensions are used, so the
 attestation/TPM/JWT code paths are compiled but never exercised at runtime.
+
+The QuollCall SDK implements opt-in installation telemetry and in-app feedback
+(see [docs/TELEMETRY.md](docs/TELEMETRY.md)). Only its MIT-licensed `sdk` and
+`protocol` packages are compiled in; the collector server in the same module
+is not. Because the SDK shares a Go module with the collector, its `go.mod`
+raised the minimum versions of the SQLite (modernc.org) set and
+`golang.org/x/crypto`/`x/sys` listed above.
 
 The modernc.org modules form the SQLite implementation's transitive runtime
 dependency set. The Go toolchain may also download additional modules in the

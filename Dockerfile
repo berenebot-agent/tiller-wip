@@ -54,6 +54,10 @@ COPY --from=build --chown=${TILLER_UID}:${TILLER_GID} /out/data /data
 # still works for the root-at-boot drop because root can exec it; the
 # runtime user after the drop does not need to overwrite it.
 COPY --from=build --chown=0:0 --chmod=0555 /out/tiller-router /tiller-router
+# Deployment label for opt-in telemetry and feedback context (docs/TELEMETRY.md).
+# It is only ever sent after the administrator enables telemetry or a user
+# ticks "Include basic technical context" on a feedback submission.
+ENV TILLER_TELEMETRY_DEPLOYMENT=docker
 EXPOSE 8080
 ENTRYPOINT ["/tiller-router"]
 CMD ["serve"]

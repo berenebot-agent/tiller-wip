@@ -19,6 +19,7 @@ import (
 // are dropped rather than blocking the request.
 const (
 	logWriteQueueSize     = 1024
+	logWriteBodyBudget    = 32 << 20
 	logWriteBatchSize     = 64
 	logWriteFlushInterval = 25 * time.Millisecond
 	// activityWriteTimeout bounds one account's batch insert so a held SQLite
@@ -56,6 +57,7 @@ func truncateActivityError(s string) string {
 type logWrite struct {
 	accountID string
 	row       store.RequestLogInsert
+	bodyBytes int64
 }
 
 // logWriter batches Activity inserts per account on a background goroutine.
@@ -67,6 +69,7 @@ type logWriter struct {
 	discardedAccounts map[string]struct{}
 	discardedKeys     map[string]map[string]struct{}
 
+	bodyBytes   atomic.Int64
 	dropped     atomic.Int64
 	stopped     atomic.Int64
 	lastDropLog atomic.Int64
@@ -90,6 +93,32 @@ func newLogWriter(scopeFor func(string) *store.Scope, logger *slog.Logger) *logW
 	}
 }
 
+// reserveBodies bounds captured payloads across the queue and pending writes.
+func (w *logWriter) reserveBodies(item *logWrite) {
+	row := &item.row
+	for _, body := range []*string{row.RequestBody, row.ResponseBody, row.ErrorBody} {
+		if body != nil {
+			item.bodyBytes += int64(len(*body))
+		}
+	}
+	for _, attempt := range row.Attempts {
+		if attempt.ErrorBody != nil {
+			item.bodyBytes += int64(len(*attempt.ErrorBody))
+		}
+	}
+	if item.bodyBytes == 0 || w.bodyBytes.Add(item.bodyBytes) <= logWriteBodyBudget {
+		return
+	}
+	w.bodyBytes.Add(-item.bodyBytes)
+	item.bodyBytes = 0
+	row.RequestBody, row.ResponseBody, row.ErrorBody = nil, nil, nil
+	row.RequestBodyTruncated, row.ResponseBodyTruncated, row.ErrorBodyTruncated = false, false, false
+	for i := range row.Attempts {
+		row.Attempts[i].ErrorBody = nil
+		row.Attempts[i].ErrorBodyTruncated = false
+	}
+}
+
 // enqueue offers a row to the writer without blocking. A full queue drops the
 // row and logs a throttled warning.
 func (w *logWriter) enqueue(item logWrite) {
@@ -104,12 +133,14 @@ func (w *logWriter) enqueue(item logWrite) {
 		return
 	default:
 	}
+	w.reserveBodies(&item)
 	select {
 	case <-w.stopCh:
+		w.bodyBytes.Add(-item.bodyBytes)
 		w.stopped.Add(1)
-		return
 	case w.ch <- item:
 	default:
+		w.bodyBytes.Add(-item.bodyBytes)
 		n := w.dropped.Add(1)
 		now := time.Now().UnixNano()
 		last := w.lastDropLog.Load()
@@ -155,6 +186,12 @@ func (w *logWriter) run(ctx context.Context) {
 	defer ticker.Stop()
 	pending := map[string][]store.RequestLogInsert{}
 	total := 0
+	var pendingBodyBytes int64
+	add := func(item logWrite) {
+		pending[item.accountID] = append(pending[item.accountID], item.row)
+		total++
+		pendingBodyBytes += item.bodyBytes
+	}
 	flush := func() {
 		for account, rows := range pending {
 			// Bounded, not Background: a held SQLite write lock (a scheduled
@@ -179,14 +216,15 @@ func (w *logWriter) run(ctx context.Context) {
 			}
 			delete(pending, account)
 		}
+		w.bodyBytes.Add(-pendingBodyBytes)
+		pendingBodyBytes = 0
 		total = 0
 	}
 	drain := func() {
 		for {
 			select {
 			case item := <-w.ch:
-				pending[item.accountID] = append(pending[item.accountID], item.row)
-				total++
+				add(item)
 			default:
 				flush()
 				return
@@ -202,8 +240,7 @@ func (w *logWriter) run(ctx context.Context) {
 			drain()
 			return
 		case item := <-w.ch:
-			pending[item.accountID] = append(pending[item.accountID], item.row)
-			total++
+			add(item)
 			if total >= logWriteBatchSize {
 				flush()
 			}

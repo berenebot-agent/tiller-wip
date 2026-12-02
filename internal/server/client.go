@@ -753,6 +753,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 		// monthly rejection releases its ticket before returning, so a rejected
 		// request writes no Activity row and consumes no monthly slot.
 		if !quotaRejected {
+			s.recordRequestTelemetry(row, route)
 			s.writeLog(context.Background(), row)
 		}
 		if quotaRejected {
@@ -804,6 +805,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 		candidates = route.Targets
 	}
 	var resp *http.Response
+	var aggregated []byte
+	var aggregatedUsage usageCapture
 	var selected resolvedRoute
 	var target providers.Protocol
 	var idle *time.Timer
@@ -857,6 +860,15 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 		streamKeepalive.Flush()
 		return true
 	}
+	// failOAuth ends a direct route whose only provider cannot authenticate.
+	failOAuth := func(class string) {
+		message := fixedUpstreamErrorMessage(class)
+		row.httpStatus = http.StatusServiceUnavailable
+		row.errorText, row.errorMessage = &class, &message
+		if !failAfterCommit(class) {
+			inferenceError(w, row.httpStatus, "service_unavailable_error", class, message, incoming == providers.ProtocolMessages)
+		}
+	}
 	for pass := 0; pass < 2 && !success; pass++ {
 		bypass := pass == 1
 		if bypass && (!skippedCooled || !allAttemptedFailed) {
@@ -891,9 +903,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 				nonTranslationFailure = true
 				s.recordSkippedAttempt(row, route, requestAttempt{providerModelID: candidate.ProviderModelID, provider: candidate.Provider.Name, model: candidate.UpstreamModelID, failureClass: class, errorMessage: &message}, i < len(candidates)-1)
 				if !route.Virtual {
-					row.httpStatus = http.StatusServiceUnavailable
-					row.errorText, row.errorMessage = &class, &message
-					inferenceError(w, row.httpStatus, "service_unavailable_error", class, message, incoming == providers.ProtocolMessages)
+					failOAuth(class)
 					return
 				}
 				continue
@@ -1299,13 +1309,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 								}
 							}
 							if !route.Virtual {
-								const code = "provider_oauth_reconnect_required"
-								message := fixedUpstreamErrorMessage(code)
-								row.httpStatus = http.StatusServiceUnavailable
-								row.errorText, row.errorMessage = strPtr(code), &message
-								if !failAfterCommit(code) {
-									inferenceError(w, row.httpStatus, "service_unavailable_error", code, message, incoming == providers.ProtocolMessages)
-								}
+								failOAuth("provider_oauth_reconnect_required")
 								return
 							}
 						}
@@ -1381,11 +1385,6 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 			// Only router-owned transport headers are committed before target selection;
 			// provider-specific request IDs / rate-limit headers are omitted because
 			// the serving provider isn't known yet.
-			//
-			// The early commit is gated off only for a client that explicitly asked
-			// for stream:false: such a request must never have SSE committed on its
-			// behalf and instead takes the aggregation path below. An omitted stream
-			// keeps the historical early-commit behaviour.
 			if route.Virtual && route.RoutingMode == "ordered_fallback" && streaming && !clientNonStreaming && streamKeepalive == nil {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.Header().Set("X-Accel-Buffering", "no")
@@ -1444,28 +1443,35 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 			} else {
 				logCodexResponse(0)
 			}
-			// Ordered-fallback targets must produce usable output to count as
-			// success. A pre-output probe catches relays that return a 2xx with
-			// an explicit stream error or an empty/role-only completion, so the
-			// chain can advance instead of failing the client with no content.
-			if route.Virtual && route.RoutingMode == "ordered_fallback" {
-				outcome, probeErr := probeUpstreamOutput(response, target)
-				class := ""
-				if probeErr != nil {
-					class = "upstream_read_error"
-					if attemptTimedOut.Load() {
-						class = "upstream_timeout"
+			// JSON callers have no output on the wire until aggregation succeeds.
+			// For incremental relays, only probe before selecting a fallback target.
+			orderedFallback := route.Virtual && route.RoutingMode == "ordered_fallback"
+			if streaming && (clientNonStreaming || orderedFallback) {
+				var class string
+				var readErr error
+				if clientNonStreaming {
+					aggregatedUsage = usageCapture{protocol: target}
+					aggregated, readErr = aggregateStreamResponse(response.Body, incoming, target, candidate.RequestedModel, &aggregatedUsage, orderedFallback)
+					if readErr != nil {
+						class = translatedStreamFailureClass(readErr)
 					}
-					class = clientFailureClass(r.Context(), class)
 				} else {
-					switch outcome {
-					case probeStreamError:
+					var outcome probeOutcome
+					outcome, readErr = probeUpstreamOutput(response, target)
+					switch {
+					case readErr != nil:
+						class = "upstream_read_error"
+					case outcome == probeStreamError:
 						class = "upstream_stream_error"
-					case probeEmpty:
+					case outcome == probeEmpty:
 						class = "empty_response"
 					}
 				}
 				if class != "" {
+					if attemptTimedOut.Load() {
+						class = "upstream_timeout"
+					}
+					class = clientFailureClass(r.Context(), class)
 					s.inflight.targetEnd(row.accountID, route.RouteModelID, targetID)
 					response.Body.Close()
 					idle.Stop()
@@ -1475,12 +1481,21 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 						model: candidate.UpstreamModelID, result: "failed", httpStatus: response.StatusCode,
 						failureClass: class, latencyMs: time.Since(attemptStart).Milliseconds(),
 						errorMessage:    strPtrIfNonEmpty(fixedUpstreamErrorMessage(class)),
-						readCause:       truncateReadCause(probeErr),
+						readCause:       truncateReadCause(readErr),
 						clientCtxErr:    ctxErrString(r.Context().Err()),
 						attemptTimedOut: attemptTimedOut.Load(), upstreamStreaming: streaming,
 						headerLatencyMs: headerLatencyMs,
 					}
 					nonTranslationFailure = true
+					if !orderedFallback || class == "translation_error" {
+						row.resolvedProvider, row.resolvedModel = &candidate.Provider.Name, &candidate.UpstreamModelID
+						row.attempts = append(row.attempts, attempt)
+						s.logAttempt(row, attempt)
+						row.httpStatus = http.StatusBadGateway
+						row.errorText, row.errorMessage = &class, attempt.errorMessage
+						inferenceError(w, row.httpStatus, "api_error", class, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
+						return
+					}
 					if !s.recordPreOutputFailure(w, r, row, candidate, attempt, class, cooldownSeconds, incoming, streamKeepalive != nil) {
 						// A committed stream is written only through the keepalive
 						// writer; recordPreOutputFailure skipped its own JSON error.
@@ -1650,33 +1665,17 @@ routeDone:
 		// the model has finished generating it.
 		w.Header().Set("X-Accel-Buffering", "no")
 	}
-	// ASTRA-007: an upstream SSE stream must not be relayed to a client that
-	// asked for a non-streaming response (e.g. Codex forces stream:true
-	// upstream). Aggregate one JSON object and write it as application/json.
-	// No keepalive is ever committed on this path, so the normal JSON error
-	// handling above remains valid.
-	if upstreamStreams && clientNonStreaming {
+	if aggregated != nil {
 		w.Header().Set("Content-Type", "application/json")
-		row.httpStatus = resp.StatusCode
-		if err := relayNonstreamFromSSE(w, reader, incoming, target, selected.RequestedModel, usage); err != nil {
-			idle.Stop()
-			class := "upstream_read_error"
-			if attemptTimedOut.Load() {
-				class = "upstream_timeout"
-			}
-			class = clientFailureClass(r.Context(), class)
-			markLastAttemptFailed(row, class)
-			if errors.Is(err, errUpstreamStreamError) {
-				class = "upstream_stream_error"
-			}
-			row.httpStatus = 502
-			row.errorText = strPtr(class)
-			row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
-			inferenceError(w, 502, "api_error", class, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
-			return
-		}
-		row.copyUsage(usage)
+		row.httpStatus = http.StatusOK
+		w.WriteHeader(row.httpStatus)
+		row.copyUsage(&aggregatedUsage)
 		clearSelectedCooldown()
+		if _, err := w.Write(aggregated); err != nil {
+			class := clientFailureClass(r.Context(), "client_cancelled")
+			row.errorText = &class
+			row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
+		}
 		return
 	}
 	if translated {
@@ -2426,7 +2425,7 @@ func cooldownTrigger(class string, httpStatus int) bool {
 	}
 	switch class {
 	case "upstream_unreachable", "upstream_timeout", "upstream_read_error",
-		"empty_response", "upstream_stream_error":
+		"empty_response", "upstream_stream_error", "upstream_stream_eof", "upstream_stream_incomplete":
 		return true
 	}
 	if httpStatus == 0 {
