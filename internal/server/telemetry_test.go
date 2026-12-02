@@ -229,6 +229,19 @@ func TestLocalTelemetryEndpointsRequireAdminSession(t *testing.T) {
 	if st["state"] != "undecided" || st["show_banner"] != true || st["environment"] != "self-hosted" || payload["preview"] == nil {
 		t.Fatalf("status payload = %v", payload)
 	}
+	previews, _ := payload["previews"].(map[string]any)
+	count, _ := previews["count"].(map[string]any)
+	meta, _ := previews["metadata"].(map[string]any)
+	if count == nil || meta == nil || count["consent_level"] != float64(telemetry.LevelCount) || meta["consent_level"] != float64(telemetry.LevelMetadata) {
+		t.Fatalf("previews = %v", previews)
+	}
+	if count["metrics"] != nil || count["errors"] != nil || meta["metrics"] == nil {
+		t.Fatalf("count preview carries metrics or metadata preview lacks them: %v", previews)
+	}
+	// The undecided banner request carries the previews too, but no catalogue.
+	if status, banner, _ := api.request("GET", "/api/admin/telemetry?banner=1", nil); status != 200 || banner["previews"] == nil || banner["catalog"] != nil {
+		t.Fatalf("banner payload = %d %v", status, banner)
+	}
 	noCSRF := &testAPI{t: t, base: api.base, client: api.client}
 	if status, _, _ := noCSRF.request("POST", "/api/admin/telemetry/consent", map[string]any{"consent": "enable"}); status != 403 {
 		t.Fatalf("consent without CSRF = %d", status)
@@ -372,6 +385,14 @@ func TestFeedbackSubmission(t *testing.T) {
 	status, info, _ := api.request("GET", "/api/admin/feedback", nil)
 	if status != 200 || info["available"] != true || info["version"] != "1.0.0" {
 		t.Fatalf("feedback info = %d %v", status, info)
+	}
+	fields, _ := info["fields"].([]any)
+	names := []string{}
+	for _, f := range fields {
+		names = append(names, f.(map[string]any)["name"].(string))
+	}
+	if len(names) < 2 || names[0] != "environment" || names[1] != "platform" {
+		t.Fatalf("feedback context fields = %v", info["fields"])
 	}
 	anon := &testAPI{t: t, base: api.base, client: http.DefaultClient}
 	if status, _, _ := anon.request("POST", "/api/admin/feedback", map[string]any{"type": "general", "message": "hi"}); status != 401 {

@@ -826,3 +826,97 @@ func TestInstallCountLevelSendsNoMetrics(t *testing.T) {
 		t.Fatal("unknown level accepted")
 	}
 }
+
+// Each option is previewable on its own, whatever the stored choice, before
+// anything is granted or widened.
+func TestPreviewLevelsAreIndependent(t *testing.T) {
+	c := newCollector(t)
+	f := newFixture(t, c)
+	m := f.manager(t)
+	count, ok := m.PreviewLevel(telemetry.LevelCount)
+	if !ok || count.ConsentLevel != telemetry.LevelCount || len(count.Metrics) != 0 || len(count.Errors) != 0 {
+		t.Fatalf("count preview = %+v ok=%v", count, ok)
+	}
+	meta, ok := m.PreviewLevel(telemetry.LevelMetadata)
+	if !ok || meta.ConsentLevel != telemetry.LevelMetadata || len(meta.Metrics) == 0 || len(meta.Errors) == 0 {
+		t.Fatalf("metadata preview = %+v ok=%v", meta, ok)
+	}
+	if _, ok := m.PreviewLevel(7); ok {
+		t.Fatal("unknown level previewed")
+	}
+	// Once the narrower option is chosen, the wider one is still previewable.
+	must(t, m.SetLevel(telemetry.LevelCount))
+	meta, ok = m.PreviewLevel(telemetry.LevelMetadata)
+	if !ok || len(meta.Metrics) == 0 {
+		t.Fatalf("metadata preview after count consent = %+v", meta)
+	}
+	if cur, _ := m.Preview(); len(cur.Metrics) != 0 {
+		t.Fatalf("current preview leaked metrics at count level: %+v", cur)
+	}
+}
+
+// A persisted level that is neither legacy (0) nor supported fails closed.
+func TestUnsupportedPersistedLevelFailsClosed(t *testing.T) {
+	for _, level := range []int{-1, 3, 7, 99} {
+		c := newCollector(t)
+		f := newFixture(t, c)
+		raw, _ := json.Marshal(map[string]any{"state": "enabled", "level": level, "policy_version": telemetry.PolicyVersion})
+		must(t, os.WriteFile(filepath.Join(f.dir, "telemetry-consent.json"), raw, 0o600))
+		m := f.manager(t)
+		st := m.Status()
+		if st.State != telemetry.Undecided || st.Reporting || st.Level != 0 || !st.ShowBanner {
+			t.Fatalf("level %d: status = %+v", level, st)
+		}
+		c.quiet(t, 300*time.Millisecond)
+		noIdentity(t, f.dir)
+		m.Stop()
+	}
+	// Supported levels, and the legacy zero level, keep working.
+	for _, tc := range []struct{ level, want int }{{0, telemetry.LevelMetadata}, {1, telemetry.LevelCount}, {2, telemetry.LevelMetadata}} {
+		f := fixture{dir: t.TempDir(), version: "1.0.0", url: newCollector(t).srv.URL, ctr: new(telemetry.Counters)}
+		raw, _ := json.Marshal(map[string]any{"state": "enabled", "level": tc.level, "policy_version": telemetry.PolicyVersion})
+		must(t, os.WriteFile(filepath.Join(f.dir, "telemetry-consent.json"), raw, 0o600))
+		m := f.manager(t)
+		if st := m.Status(); st.State != telemetry.Enabled || st.Level != tc.want {
+			t.Fatalf("level %d: status = %+v", tc.level, st)
+		}
+		m.Stop()
+	}
+	// An explicit decline stays a decline whatever stray level it carries.
+	f := fixture{dir: t.TempDir(), version: "1.0.0", url: newCollector(t).srv.URL, ctr: new(telemetry.Counters)}
+	must(t, os.WriteFile(filepath.Join(f.dir, "telemetry-consent.json"), []byte(`{"state":"disabled","level":99,"policy_version":1}`), 0o600))
+	m := f.manager(t)
+	if st := m.Status(); st.State != telemetry.Disabled {
+		t.Fatalf("declined status = %+v", st)
+	}
+	m.Stop()
+}
+
+// The feedback disclosure names exactly the fields the submission attaches.
+func TestFeedbackContextFieldsMatchSubmission(t *testing.T) {
+	c := newCollector(t)
+	f := newFixture(t, c)
+	m := f.manager(t)
+	fields := m.FeedbackContextFields()
+	got := map[string]string{}
+	for _, fl := range fields {
+		got[fl.Name] = fl.Value
+	}
+	fb, err := m.BuildFeedback(telemetry.FeedbackInput{Type: "general", Message: "hi", IncludeContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(fb.Metadata) || len(fields) != len(fb.Metadata) {
+		t.Fatalf("fields %v do not match metadata %v", fields, fb.Metadata)
+	}
+	for k, v := range fb.Metadata {
+		if got[k] != v {
+			t.Fatalf("field %q = %q, metadata has %q", k, got[k], v)
+		}
+	}
+	for _, k := range []string{"environment", "platform", "deployment"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("field %q not listed: %v", k, fields)
+		}
+	}
+}

@@ -259,6 +259,14 @@ func (m *Manager) load() storedConsent {
 		m.log.Warn("telemetry consent malformed; treating as undecided")
 		return storedConsent{State: Undecided}
 	}
+	// Level 0 is the legacy encoding (files written before levels existed)
+	// and means usage metadata, as it did when consent was given. Any other
+	// unknown level cannot be matched to what the administrator agreed to, so
+	// it fails closed: nothing is sent until the choice is made again.
+	if c.State == Enabled && c.Level != 0 && c.Level != LevelCount && c.Level != LevelMetadata {
+		m.log.Warn("telemetry consent has an unsupported level; treating as undecided", "level", c.Level)
+		return storedConsent{State: Undecided}
+	}
 	return c
 }
 
@@ -603,6 +611,11 @@ func (m *Manager) metrics() map[string]any {
 	if count {
 		return nil
 	}
+	return m.metricsAtLevel()
+}
+
+// metricsAtLevel builds the usage-metadata metrics whatever the stored level.
+func (m *Manager) metricsAtLevel() map[string]any {
 	out := m.opts.Counters.metrics()
 	if m.opts.Gauges != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -616,8 +629,10 @@ func (m *Manager) metrics() map[string]any {
 	return out
 }
 
-// Preview returns the prospective automatic payload, built from current values
-// without contacting the collector, creating an identity or doing proof work.
+// Preview returns the prospective automatic payload for the current choice
+// (usage metadata until the administrator picks the install count), built from
+// current values without contacting the collector, creating an identity or
+// doing proof work.
 func (m *Manager) Preview() (protocol.Telemetry, bool) {
 	if m == nil || m.client == nil {
 		return protocol.Telemetry{}, false
@@ -625,10 +640,22 @@ func (m *Manager) Preview() (protocol.Telemetry, bool) {
 	m.mu.Lock()
 	level := m.levelLocked()
 	m.mu.Unlock()
-	if level == LevelCount {
-		return m.client.PreviewTelemetry(LevelCount, m.opts.PolicyVersion, nil, nil), true
+	return m.PreviewLevel(level)
+}
+
+// PreviewLevel previews what one consent level would send, independently of
+// the stored choice, so each option can be reviewed before it is granted.
+func (m *Manager) PreviewLevel(level int) (protocol.Telemetry, bool) {
+	if m == nil || m.client == nil {
+		return protocol.Telemetry{}, false
 	}
-	return m.client.PreviewTelemetry(LevelMetadata, m.opts.PolicyVersion, m.metrics(), m.opts.Counters.errorCounts()), true
+	switch level {
+	case LevelCount:
+		return m.client.PreviewTelemetry(LevelCount, m.opts.PolicyVersion, nil, nil), true
+	case LevelMetadata:
+		return m.client.PreviewTelemetry(LevelMetadata, m.opts.PolicyVersion, m.metricsAtLevel(), m.opts.Counters.errorCounts()), true
+	}
+	return protocol.Telemetry{}, false
 }
 
 // errorCounts is the SDK errors provider: none at LevelCount.
@@ -706,6 +733,25 @@ func (m *Manager) FeedbackContext() map[string]string {
 		md["deployment"] = m.depLabel
 	}
 	return md
+}
+
+// FeedbackContextField is one technical-context field and what it holds.
+type FeedbackContextField struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// FeedbackContextFields lists, in a fixed order, exactly the fields
+// FeedbackContext attaches, so the form can name them.
+func (m *Manager) FeedbackContextFields() []FeedbackContextField {
+	ctx := m.FeedbackContext()
+	out := make([]FeedbackContextField, 0, len(ctx))
+	for _, k := range []string{"environment", "platform", "deployment"} {
+		if v, ok := ctx[k]; ok {
+			out = append(out, FeedbackContextField{Name: k, Value: v})
+		}
+	}
+	return out
 }
 
 // FeedbackTimeout bounds one submission, leaving room for first-time proof

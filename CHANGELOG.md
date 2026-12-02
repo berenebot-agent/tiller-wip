@@ -19,6 +19,10 @@ a stable `1.0`.
   version and basic platform details, with no metrics or error counts) or
   **Share usage metadata** (the full set). The banner offers both choices and
   **Don’t share data**, which saves the choice to keep sharing disabled.
+- The consent banner and settings page preview the exact report each option
+  would send, a stored consent with an unsupported level fails closed (reads as
+  undecided), and the Feedback form lists the exact technical-context fields
+  it attaches.
 - The Feedback dialog includes email and GitHub links and a server-relayed
   submission form for general feedback, feature requests and bug reports.
   Successful submissions show a confirmation, and closing returns to the

@@ -23,6 +23,10 @@ installation is in one of three states:
 | Enabled: install count only (level 1) | Only the common fields and the envelope are sent: no `metrics` and no `errors`. |
 | Disabled | Nothing is sent automatically. The banner does not return. |
 
+A stored consent whose level is neither the legacy encoding (no level, read as
+usage metadata, as it was when given) nor `1` or `2` is not trusted: it reads
+as undecided, nothing is sent and the banner asks again.
+
 Who decides:
 
 | Deployment | Who sees the banner and can change the choice | Where |
@@ -94,9 +98,11 @@ Explicit feedback still works.
 
 The first report is sent when telemetry is enabled. After that, reports are
 sent every **24 hours** (plus up to an hour of random jitter), plus one when the application
-version changes. The Privacy & Telemetry page shows a **live preview** of the
-exact `data` object the next report would contain, built with the SDK's
-`PreviewTelemetry`. Building the preview does not contact the collector, create
+version changes. The consent banner and the Privacy & Telemetry page show a
+**live preview of each option**: the exact `data` object **Count my install**
+and **Share usage metadata** would send, side by side and independent of the
+current choice, so either can be reviewed before it is granted or widened.
+They are built with the SDK's `PreviewTelemetry`. Building the preview does not contact the collector, create
 an identity or compute a proof of work; its session identifier is shown as
 zeros.
 
@@ -237,7 +243,8 @@ hosted tenants:
 - Message (required, up to 5,000 characters)
 - Optional reply email. It is never pre-filled from your account.
 - Optional **basic technical context**: only `environment`, `platform` and
-  `deployment`, exactly as shown next to the checkbox
+  `deployment`, listed with their current values under the checkbox
+  (`deployment` appears only when set)
 
 The form is sent to this Tiller Router server (`POST /api/admin/feedback`,
 signed-in session plus CSRF token), which relays it with the SDK's

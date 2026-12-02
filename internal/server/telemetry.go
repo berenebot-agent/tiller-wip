@@ -111,6 +111,23 @@ type telemetryView struct {
 	Status  telemetry.Status   `json:"status"`
 	Catalog []telemetry.Metric `json:"catalog,omitempty"`
 	Preview any                `json:"preview,omitempty"`
+	// Previews are what each consent level would send, side by side, so
+	// either option can be reviewed before it is granted or widened.
+	Previews map[string]any `json:"previews,omitempty"`
+}
+
+func (s *Server) telemetryPreviews() map[string]any {
+	out := map[string]any{}
+	if p, ok := s.telemetry.PreviewLevel(telemetry.LevelCount); ok {
+		out["count"] = p
+	}
+	if p, ok := s.telemetry.PreviewLevel(telemetry.LevelMetadata); ok {
+		out["metadata"] = p
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // telemetryStatus serves the Privacy & Telemetry page. ?banner=1 skips the
@@ -122,6 +139,10 @@ func (s *Server) telemetryStatus(w http.ResponseWriter, r *http.Request) {
 		if p, ok := s.telemetry.Preview(); ok {
 			view.Preview = p
 		}
+		view.Previews = s.telemetryPreviews()
+	} else if view.Status.ShowBanner {
+		// The banner offers the choice, so it must show what each option sends.
+		view.Previews = s.telemetryPreviews()
 	}
 	writeJSON(w, http.StatusOK, view)
 }
@@ -205,6 +226,7 @@ func (s *Server) feedbackInfo(w http.ResponseWriter, _ *http.Request) {
 		"collector": st.Collector,
 		"operator":  st.Operator,
 		"context":   ctx,
+		"fields":    s.telemetry.FeedbackContextFields(),
 		"types":     telemetry.FeedbackTypes,
 	})
 }

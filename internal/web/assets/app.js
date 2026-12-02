@@ -3750,16 +3750,27 @@ const TELEMETRY_SCOPES = {
   platform: { api: '/api/platform/telemetry', panel: '#platform-telemetry-panel', error: '#platform-telemetry-error' },
 };
 function telemetryBanner(scope) { return $(`[data-telemetry-banner="${scope}"]`); }
-function renderTelemetryBanner(scope, status) {
+function telemetryPreviewsHtml(previews) {
+  const block = (key, title, note) => previews?.[key] ? `<h4>${title}</h4><p>${note}</p><pre class="telemetry-preview" data-telemetry-preview="${key}">${h(JSON.stringify(previews[key], null, 2))}</pre>` : '';
+  return block('count', 'Count my install', 'The install identity and basic technical details only. No usage numbers or error counts.')
+    + block('metadata', 'Share usage metadata', 'Everything above plus the feature and error counts listed in the catalogue.');
+}
+function renderTelemetryBanner(scope, status, previews) {
   const banner = telemetryBanner(scope);
   if (!banner) return;
   banner.hidden = !status?.show_banner;
   $('[data-telemetry-renewal]', banner).hidden = !status?.renewal;
+  const details = $('[data-telemetry-banner-previews]', banner);
+  if (details) {
+    const html = telemetryPreviewsHtml(previews);
+    $('[data-telemetry-banner-preview-body]', details).innerHTML = html ? `<p>Exactly the <code>data</code> object each option would send now, built locally without contacting the collector.</p>${html}` : '';
+    details.hidden = !html;
+  }
 }
 async function refreshTelemetryBanner(scope) {
   const banner = telemetryBanner(scope);
   if (!banner) return;
-  try { renderTelemetryBanner(scope, (await api(`${TELEMETRY_SCOPES[scope].api}?banner=1`)).status); }
+  try { const view = await api(`${TELEMETRY_SCOPES[scope].api}?banner=1`); renderTelemetryBanner(scope, view.status, view.previews); }
   catch { banner.hidden = true; }
 }
 function telemetryStatusLabel(st) {
@@ -3785,7 +3796,7 @@ function renderTelemetryPanel(scope, view) {
   ].join('');
   const enabled = st.state === 'enabled' && !st.held;
   const catalog = (view.catalog || []).map(m => `<tr><td><code>${h(m.Name)}</code></td><td>${h(m.Kind)}</td><td>${h(m.Description)}</td></tr>`).join('');
-  const preview = view.preview ? JSON.stringify(view.preview, null, 2) : '';
+  const previews = telemetryPreviewsHtml(view.previews);
   $(TELEMETRY_SCOPES[scope].panel).innerHTML = `
     <article class="system-card telemetry-card" data-telemetry-scope="${scope}">
       <h2>Privacy &amp; Telemetry</h2>
@@ -3828,8 +3839,8 @@ function renderTelemetryPanel(scope, view) {
       <div class="activity-table-shell"><table class="form-table telemetry-catalog"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>${catalog}</tbody></table></div>
       </details>
       <details class="telemetry-details">
-      <summary>Preview of the next report</summary>
-      ${preview ? `<p>Exactly the <code>data</code> object that would be sent now. Building it does not contact the collector, create an identity or compute a proof of work. The session identifier is shown as zeros, and the envelope fields above are added only at transmission.</p><pre class="telemetry-preview" data-telemetry-preview>${h(preview)}</pre>` : '<p>No preview is available.</p>'}
+      <summary>Preview of each option's report</summary>
+      ${previews ? `<p>Exactly the <code>data</code> object each option would send now, so you can review either one before choosing it. Building a preview does not contact the collector, create an identity or compute a proof of work. The session identifier is shown as zeros, and the envelope fields above are added only at transmission.</p>${previews}` : '<p>No preview is available.</p>'}
       </details>
       <details class="telemetry-details">
       <summary>Withdrawing consent and privacy policies</summary>
@@ -3889,6 +3900,8 @@ async function loadFeedbackInfo(signal) {
     const info = await api('/api/admin/feedback', { signal });
     if (signal.aborted) return;
     form.hidden = !info.available;
+    const fields = (info.fields || []).map(f => `<code>${h(f.name)}</code> = <code>${h(f.value)}</code>`).join(', ');
+    $('#feedback-context-fields').innerHTML = fields ? `If checked, exactly these fields are sent with your message: ${fields}. Nothing else is attached.` : '';
     $('#feedback-unavailable').hidden = !!info.available;
   } catch {
     if (!signal.aborted) $('#feedback-unavailable').hidden = false;

@@ -39,6 +39,21 @@ test('consent banner offers two sharing buttons and saves a decision to decline'
   await expect(banner).toBeHidden();
 });
 
+test('consent banner previews what each option sends before consent', async ({ page }) => {
+  const previews = {
+    count: { consent_level: 1, environment: 'self-hosted' },
+    metadata: { consent_level: 2, environment: 'self-hosted', metrics: { requests_total: 0 } },
+  };
+  await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: undecided, previews } }));
+  await openAdmin(page);
+  const banner = page.locator('[data-telemetry-banner="local"]');
+  await expect(banner).toBeVisible();
+  await banner.getByText('Preview what each option sends').click();
+  await expect(banner.locator('[data-telemetry-preview="count"]')).toContainText('"consent_level": 1');
+  await expect(banner.locator('[data-telemetry-preview="count"]')).not.toContainText('requests_total');
+  await expect(banner.locator('[data-telemetry-preview="metadata"]')).toContainText('"requests_total"');
+});
+
 test('Keep disabled in telemetry settings records the decision on the server', async ({ page }) => {
   let shown = true;
   await page.route('**/api/admin/telemetry?banner=1', route => route.fulfill({ json: { status: { ...undecided, show_banner: shown } } }));
@@ -89,7 +104,10 @@ test('Privacy & Telemetry settings disclose the catalogue and a local preview', 
   for (const field of ['providers_configured', 'requests_total', 'provider_attempts_total', 'all_providers_failed']) {
     await expect(panel.locator('.telemetry-catalog')).toContainText(field);
   }
-  const preview = panel.locator('[data-telemetry-preview]');
+  const countPreview = panel.locator('[data-telemetry-preview="count"]');
+  const preview = panel.locator('[data-telemetry-preview="metadata"]');
+  await expect(countPreview).toContainText('"consent_level": 1');
+  await expect(countPreview).not.toContainText('"requests_total"');
   await expect(preview).toContainText('"consent_level": 2');
   await expect(preview).toContainText('"session_id": "00000000000000000000000000000000"');
   await expect(preview).toContainText('"requests_total"');
@@ -114,6 +132,8 @@ test('feedback form keeps the message on failure and blocks duplicate submits', 
   await expect(form.locator('select[name="feedback_type"] option')).toHaveText(['General feedback', 'Feature request', 'Bug report']);
   await expect(form.getByLabel('Include basic technical information about your install - no personal or content')).toBeChecked();
   await expect(dialog.getByRole('link', { name: 'What gets sent with feedback?' })).toHaveAttribute('href', /TELEMETRY\.md#feedback$/);
+  await expect(page.locator('#feedback-context-fields')).toContainText('exactly these fields');
+  await expect(page.locator('#feedback-context-fields')).toContainText('platform');
   await expect(form.locator('input[name="feedback_reply_email"]')).toHaveValue('');
   await expect(dialog.getByRole('link', { name: 'email us' })).toHaveAttribute('href', 'mailto:tiller-router@hgolabs.com');
   await expect(dialog.getByRole('link', { name: 'open an issue on GitHub' })).toBeVisible();
