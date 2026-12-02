@@ -246,6 +246,12 @@ See the [client integrations guide](docs/client-integrations.md) for SDK example
 
 ---
 
+## Optional telemetry
+
+Automatic telemetry is **off by default** and entirely opt-in. Choose to share basic installation information, aggregate usage statistics, or nothing at all. No prompts, responses, credentials or request contents are included in automatic reports. All features remain available regardless of your choice. Set `DO_NOT_TRACK=1` to force automatic telemetry off. See [Telemetry & Privacy](docs/TELEMETRY.md) for exactly what is shared.
+
+---
+
 ## Design principles
 
 - **Steerable over clever** — if you configure `A → B → C`, Tiller won't decide it prefers `C → A → B` based on an opaque score.
