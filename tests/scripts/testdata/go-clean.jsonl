@@ -1,0 +1,5 @@
+{"Time":"2026-12-02T23:27:11.316189718Z","Action":"run","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestReportHelpers"}
+{"Time":"2026-12-02T23:27:11.316212274Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestReportHelpers","Output":"=== RUN   TestReportHelpers\n"}
+{"Time":"2026-12-02T23:27:11.316244466Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestReportHelpers","Output":"    test_helpers_test.go:18: NOTE report helpers are available\n"}
+{"Time":"2026-12-02T23:27:11.31625137Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestReportHelpers","Output":"--- PASS: TestReportHelpers (0.00s)\n"}
+{"Time":"2026-12-02T23:27:11.316254237Z","Action":"pass","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestReportHelpers","Elapsed":0}

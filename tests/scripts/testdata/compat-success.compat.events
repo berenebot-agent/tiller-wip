@@ -1,0 +1,5 @@
+BEGIN	tests/compatibility/SDK probe	tests/compatibility/run.sh
+BEGIN	tests/compatibility/Hermes probe	tests/compatibility/run.sh
+TEST	PASS	tests/compatibility/SDK probe	21000
+TEST	PASS	tests/compatibility/Hermes probe	15000
+SUMMARY	2

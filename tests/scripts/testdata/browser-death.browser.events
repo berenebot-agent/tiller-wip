@@ -1,0 +1,4 @@
+BEGIN	tests/browser/probe.spec.js :: interrupted probe	tests/browser/probe.spec.js
+FRAME	tests/browser/probe.spec.js :: interrupted probe	probe.spec.js:42: last test frame
+FRAME	tests/browser/probe.spec.js :: interrupted probe	helper.js:99: unrelated frame
+SUMMARY	1

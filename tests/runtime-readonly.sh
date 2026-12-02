@@ -10,6 +10,10 @@
 # host networking, env-var admin credentials, builds tiller-router:dev).
 set -eu
 
+assert_failure() {
+    printf 'ASSERT tests/runtime-readonly.sh:%s: %s\n' "$1" "$2" >&2
+}
+
 # When wrapped by tests/run.sh, capture all output to the tier's out.log so
 # the unified run folder has a complete L3 record. When run directly,
 # behavior is unchanged (stdout only, no file written).
@@ -19,7 +23,7 @@ if [ -n "${TILLER_TEST_DIR:-}" ]; then
 fi
 
 repo_dir=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-name=tiller-runtime-readonly
+name=tiller-runtime-readonly-$$
 password=runtime-readonly-test-password
 
 # Dynamically allocated ports. A fixed port collides with a second concurrent
@@ -53,14 +57,14 @@ host_gid=$(id -g)
 
 # Host dir for the /data bind mount, owned by the non-root runtime user.
 if ! chmod 700 "$data_dir"; then
-    echo "FAIL: unable to set /data test mount mode to 0700" >&2
+    assert_failure "$LINENO" "unable to set /data test mount mode: expected 0700, got failure"
     exit 1
 fi
 if ! chown 65532:65532 "$data_dir" 2>/dev/null &&
     ! sudo -n chown 65532:65532 "$data_dir" 2>/dev/null &&
     ! docker run --rm --user 0:0 -v "$data_dir:/data" alpine:3.20 \
         chown 65532:65532 /data >/dev/null 2>&1; then
-    echo "FAIL: unable to chown /data test mount to UID/GID 65532" >&2
+    assert_failure "$LINENO" "unable to chown /data test mount: expected 65532:65532, got failure"
     exit 1
 fi
 
@@ -94,7 +98,7 @@ while [ "$i" -lt 60 ]; do
     sleep 1
 done
 if [ "$ready" -ne 1 ]; then
-    echo "FAIL: container never became ready" >&2
+    assert_failure "$LINENO" "container readiness expected ready, got timeout"
     exit 1
 fi
 echo "    ready after ${i}s"
@@ -104,25 +108,25 @@ live_code=$(curl -s -o /dev/null -w '%{http_code}' "$base/health/live")
 ready_code=$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready")
 echo "    /health/live  -> $live_code"
 echo "    /health/ready -> $ready_code"
-[ "$live_code" = "200" ] || { echo "FAIL: /health/live returned $live_code" >&2; exit 1; }
-[ "$ready_code" = "200" ] || { echo "FAIL: /health/ready returned $ready_code" >&2; exit 1; }
+[ "$live_code" = "200" ] || { assert_failure "$LINENO" "/health/live expected 200, got $live_code"; exit 1; }
+[ "$ready_code" = "200" ] || { assert_failure "$LINENO" "/health/ready expected 200, got $ready_code"; exit 1; }
 
 echo "==> Migrations/startup wrote to /data bind mount"
 if [ ! -f "$data_dir/tiller-router.db" ] && ! docker run --rm --user 0:0 \
     -v "$data_dir:/data" alpine:3.20 test -f /data/tiller-router.db; then
-    echo "FAIL: no tiller-router.db under /data" >&2
+    assert_failure "$LINENO" "tiller-router.db expected under /data, got missing"
     exit 1
 fi
 echo "    $data_dir/tiller-router.db present"
 if [ ! -f "$data_dir/activity.db" ] && ! docker run --rm --user 0:0 \
     -v "$data_dir:/data" alpine:3.20 test -f /data/activity.db; then
-    echo "FAIL: no activity.db under /data" >&2
+    assert_failure "$LINENO" "activity.db expected under /data, got missing"
     exit 1
 fi
 echo "    $data_dir/activity.db present"
 # Audit is folded into the core database; there must be no separate audit.db.
 if [ -f "$data_dir/audit.db" ]; then
-    echo "FAIL: unexpected separate audit.db under /data" >&2
+    assert_failure "$LINENO" "separate audit.db expected absent, got present"
     exit 1
 fi
 echo "    no separate audit.db"
@@ -134,26 +138,26 @@ secopt=$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$name")
 echo "    ReadonlyRootfs=$ro"
 echo "    CapDrop=$capdrop"
 echo "    SecurityOpt=$secopt"
-[ "$ro" = "true" ] || { echo "FAIL: ReadonlyRootfs is not true" >&2; exit 1; }
-echo "$capdrop" | grep -q 'ALL' || { echo "FAIL: CapDrop does not include ALL" >&2; exit 1; }
-echo "$secopt" | grep -q 'no-new-privileges' || { echo "FAIL: no-new-privileges missing" >&2; exit 1; }
+[ "$ro" = "true" ] || { assert_failure "$LINENO" "ReadonlyRootfs expected true, got $ro"; exit 1; }
+echo "$capdrop" | grep -q 'ALL' || { assert_failure "$LINENO" "CapDrop expected ALL, got $capdrop"; exit 1; }
+echo "$secopt" | grep -q 'no-new-privileges' || { assert_failure "$LINENO" "SecurityOpt expected no-new-privileges, got $secopt"; exit 1; }
 
 echo "==> Authenticated backup export"
 login=$(curl -s -c "$cookie_jar" -H 'Content-Type: application/json' \
     -d "{\"username\":\"admin\",\"password\":\"$password\"}" \
     "$base/api/admin/session")
 csrf=$(printf '%s' "$login" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
-[ -n "$csrf" ] || { echo "FAIL: no csrf_token in login response" >&2; exit 1; }
+[ -n "$csrf" ] || { assert_failure "$LINENO" "csrf token expected non-empty, got empty"; exit 1; }
 backup_code=$(curl -s -b "$cookie_jar" -o "$backup_file" -w '%{http_code}' \
     "$base/api/admin/backup/export")
 echo "    backup export -> $backup_code"
-[ "$backup_code" = "200" ] || { echo "FAIL: backup export returned $backup_code" >&2; exit 1; }
+[ "$backup_code" = "200" ] || { assert_failure "$LINENO" "backup export expected 200, got $backup_code"; exit 1; }
 header=$(head -c 15 "$backup_file")
 echo "    backup header: $header"
-[ "$header" = "SQLite format 3" ] || { echo "FAIL: backup is not a valid SQLite file" >&2; exit 1; }
+[ "$header" = "SQLite format 3" ] || { assert_failure "$LINENO" "backup header expected SQLite format 3, got $header"; exit 1; }
 if [ ! -d "$data_dir/backups" ] && ! docker run --rm --user 0:0 \
     -v "$data_dir:/data" alpine:3.20 test -d /data/backups; then
-    echo "FAIL: backup did not write under /data/backups" >&2
+    assert_failure "$LINENO" "backup directory expected under /data, got missing"
     exit 1
 fi
 
@@ -171,7 +175,7 @@ if docker run --rm --read-only \
     alpine:3.20 -c 'touch /tmp/x && ! touch /root-test'; then
     echo "    /tmp writable, /root-test rejected (read-only root in effect)"
 else
-    echo "FAIL: read-only write demonstration failed" >&2
+    assert_failure "$LINENO" "read-only write demonstration expected /tmp writable and root read-only, got failure"
     exit 1
 fi
 
@@ -209,14 +213,14 @@ while [ "$i" -lt 60 ]; do
 done
 docker rm -f "$dc" >/dev/null 2>&1 || true
 if [ "$ready" -ne 1 ]; then
-    echo "FAIL: default posture never became ready" >&2
+    assert_failure "$LINENO" "default posture readiness expected ready, got timeout"
     rm -rf "$default_dir" || true
     exit 1
 fi
 owner=$(docker run --rm -v "$default_dir:/d:ro" --user root alpine stat -c '%u:%g' /d/tiller-router.db)
 echo "    fresh ./data -> $owner (owner of tiller-router.db)"
 [ "$owner" = "65532:65532" ] || {
-    echo "FAIL: default posture left ./data owned by $owner, want 65532:65532" >&2
+    assert_failure "$LINENO" "fresh data owner expected 65532:65532, got $owner"
     rm -rf "$default_dir" || true
     exit 1
 }
@@ -249,7 +253,7 @@ while [ "$i" -lt 60 ]; do
     sleep 1
 done
 if [ "$probe_ready" -ne 1 ]; then
-    echo "FAIL: probe container never became ready" >&2
+    assert_failure "$LINENO" "probe readiness expected ready, got timeout"
     docker rm -f "$pc" >/dev/null 2>&1 || true
     rm -rf "$default_dir" "$probe_dir" || true
     exit 1
@@ -271,7 +275,7 @@ docker run --rm -v "$probe_dir:/d" --user root alpine chown -R "$host_uid:$host_
 rm -rf "$probe_dir" || true
 echo "    /proc/1 Uid -> $proc_uid"
 [ "$proc_uid" = "65532" ] || {
-    echo "FAIL: default posture process is uid $proc_uid, want 65532 (root should have dropped)" >&2
+    assert_failure "$LINENO" "process uid expected 65532 after drop, got $proc_uid"
     docker run --rm -v "$default_dir:/d" --user root alpine chown -R "$host_uid:$host_gid" /d >/dev/null 2>&1 || true
     rm -rf "$default_dir" || true
     exit 1

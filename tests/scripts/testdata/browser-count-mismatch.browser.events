@@ -1,0 +1,3 @@
+BEGIN	tests/browser/count.spec.js :: counted test	tests/browser/count.spec.js
+TEST	PASS	tests/browser/count.spec.js :: counted test	5
+SUMMARY	2

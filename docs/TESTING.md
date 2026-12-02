@@ -19,6 +19,9 @@ stdout (cheap for agents and CI).
 ./tests/run.sh --unit --vet         # pick specific tiers
 ./tests/run.sh --all                # every tier
 ./tests/run.sh --last               # print the newest run's summary + paths (no run)
+./tests/run.sh --exact TestName     # one exact Go test or subtest
+./tests/run.sh --unit -run 'TestA|TestB'  # Go's regular-expression filter
+./tests/run.sh --full 'package/TestName' # print one saved test diagnostic
 ./tests/run.sh --prune --keep 20    # reclaim space (runs are kept in full by default)
 ./tests/run.sh --list               # list tiers, flags and modes
 ```
@@ -38,6 +41,12 @@ parallel lane while the remaining tiers run serially, which cut wall-clock
 change forces a router-image rebuild, and with that rebuild running alongside,
 the host is starved and a timing-sensitive unit test fails. Raise it only on a
 large, quiet machine.
+
+`TILLER_TEST_TIMEOUT` bounds each tier (default 600 seconds). Browser shard
+count is selected from detected CPU and RAM (`TILLER_BROWSER_WORKERS` overrides
+it); Playwright stays serial within each isolated shard. Go package build
+parallelism and the Go container memory cap are controlled by
+`TILLER_GO_PARALLEL` and `TILLER_GO_MEM` in `tiller-go.sh`.
 
 For a targeted containerized browser run, name only the relevant specs:
 
@@ -70,26 +79,81 @@ rebuild. The browser tier sizes its Playwright shard count to the host, and
 each lane writes its own Playwright results subdirectory;
 `TILLER_BROWSER_WORKERS` overrides the shard count.
 
+## Measured baseline and after-runs
+
+Measurements used `./tests/run.sh --all` on a 6-CPU, 20-GiB host with Docker
+29.10.1, Go image `golang:1.26.7-alpine` (Go 1.26.7), Node 22.22.2, Python
+3.13.5, and 133,097,308 KiB disk available at baseline. The baseline was clean
+commit `dbb9b5c62d69afcb9796d3c70c2d9b94b5d51cb9`. Its full per-test timings
+and logs are retained under
+`tests/logs/runs/20261202T231133-68-unit,vet,browser,compat,runtime/`.
+The after-runs used the same machine and command; `TILLER_TEST_JOBS=2` was set
+only for the overlapping run. Their per-test timings and diagnostics remain in
+the run folders named in `tests/logs/history.tsv`.
+
+| Run | Unit | Vet | Browser | Compat | Runtime | Wall | Checks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline, serial | 18.5s | 2.8s | 155.9s | 37.6s | 10.2s | 225.1s | 1,865 |
+| After, serial | 21.8s | 1.0s | 156.1s | 36.8s | 10.5s | 226.4s | 1,866 |
+| After, `TILLER_TEST_JOBS=2` | 16.7s | 7.2s | 177.8s | 63.2s | 12.2s | 178.6s | 1,866 |
+
+The serial run did not reduce wall time. Browser overlap measured 1.26× faster
+than the baseline, not the 3–5× target. It also slowed compatibility and
+browser work, with browser endpoint readiness taking 142s (9s in the baseline)
+and 127s in the serial after-run. Keep `TILLER_TEST_JOBS=2` opt-in; the current
+measurements do not justify making it the default. Browser shard workers
+already run concurrently against isolated data directories. Per-test Go
+parallelism remains controlled by the existing Go wrapper; additional
+cross-tier or per-test concurrency is deferred until it can be measured
+without making the shared test state flaky.
+
+Deferred optimization work and decisions:
+
+- No per-container memory ceiling or RAM-backed scratch was added. The current
+  metadata records host RAM, but these runs did not capture container peak
+  memory; a cap without that measurement could make Chromium or the router
+  fail under load. Capture per-container peaks before choosing a fraction or
+  tmpfs size.
+- The browser first-run lane remains serial after the normal shards (two
+  checks), because prior runs showed extra concurrent Chromium startup can
+  starve the host. The browser worker count remains host-sized and overridable.
+- The measured suite has no safe 3×–5× infrastructure-only speedup: the
+  browser tier dominates wall time, while its state is isolated per shard.
+  Larger gains need a separately measured plan for parallelizing browser test
+  bodies or changing the coverage shape; neither was attempted here.
+
+The baseline had one browser failure: the `/` hotkey focus assertion in
+`admin.spec.js`. Both after-runs recorded that failure plus a failure in the
+unique virtual-model target refresh case. The runner preserved all diagnostics;
+neither test nor assertion was changed to improve the timing result. The
+after-run count is one higher because `TestReportHelpers` adds a check for the
+new assertion and diagnostic helpers.
+
 ## Run folder layout
 
 Every run produces a folder named `<UTC timestamp>-<pid>-<tiers>`:
 
 ```
 tests/logs/runs/20261004T061115-1688700-unit,vet/
-  summary.txt      L1: per-tier PASS/FAIL + elapsed + first error + detail path
-  timings.txt      L2: per-tier elapsed + per-test breakdown + browser phases
-  full.log         L3: every tier's complete output, concatenated
-  meta.txt         run id, tiers, git SHA/branch/dirty, toolchain image
-  unit/out.log     raw output for the unit tier
-  vet/out.log
+  summary.txt      L1: counts, per-tier result + elapsed + first failures + path
+  failures.txt     L2: every failure with test identity and source location
+  tests.txt        test identity, status, elapsed, and saved detail path
+  timings.txt      tier/per-test elapsed and browser phase timings
+  raw.log          complete unfiltered tier output; full.log links to it
+  detail/<tier>/*  one diagnostic log per test identity
+  meta.txt         run id, tiers, git state, resources, and tool versions
+  unit/out.log     engine output for the unit tier
   browser/out.log  (+ playwright-results/ preserved on failure)
 ```
 
 - **L1** is what reaches stdout. Deliberately terse; on failure it inlines the
   failing tier's first error.
-- **L2** ranks tests by elapsed time so the slowest are obvious, and lists the
-  browser tier's phase timings.
-- **L3** is the full captured stream — the thing to read instead of re-running.
+- **L2** (`failures.txt`) is the first stop after a failed run. `tests.txt`
+  maps each identity to its status and diagnostic file. Use
+  `./tests/run.sh --full TEST` to print that saved diagnostic. Never re-run a
+  test just to see more detail.
+- **L3** (`detail/` and `raw.log`) contains each test's records and each tier's
+  full captured output. `full.log` is a compatibility symlink to `raw.log`.
 
 ## Reading logs without re-running
 
