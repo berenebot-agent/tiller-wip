@@ -1,24 +1,93 @@
-# Telemetry, privacy and feedback
+# Telemetry & Privacy
 
-Tiller Router can send **optional** technical statistics about an installation,
-and lets signed-in users send feedback from inside the app. Both use
-[QuollCall](https://github.com/dellarb/quollcall), a small open-source collector
-operated by HGO Labs at **`https://telemetry.hgolabs.com`**.
+**Your data. Your infrastructure. Your choice.**
 
-Telemetry tells us how many installations exist, which versions and platforms
-they run, roughly how much routing and fallback are used, and how often
-providers fail. It describes the **installation**, not the people or clients
-using it. It is **pseudonymous installation telemetry**, not anonymous: see
-[Installation identity](#installation-identity).
+Tiller Router is built for people who want control over their AI infrastructure. That includes deciding what information, if any, you share with us.
+
+**Automatic telemetry is off by default.** On a new installation or an upgrade from a version without telemetry, Tiller sends no automatic telemetry until an administrator explicitly opts in. Declining does not limit any feature, and we won't keep asking.
+
+Our commitments:
+
+- Participation is always voluntary. All Tiller features remain available regardless of your choice.
+- We will not sell telemetry data or use it for advertising.
+- Any material expansion of the data we collect requires renewed consent.
+- The installation telemetry code and its receiving service are open source and available for inspection.
+
+## Choose what you're comfortable sharing
+
+| Your choice | What you share |
+| --- | --- |
+| **Don't share data** (default) | No automatic telemetry. |
+| **Count my install** | A randomly generated installation ID and basic technical information, including the app version, platform and uptime. No usage or error counts. |
+| **Share usage metadata** | The same basic information plus numerical counts of feature usage, routing activity and reliability. |
+
+You can preview exactly what each option sends before choosing. Change your mind at any time under **Settings → Privacy & Telemetry** (or the platform console's Telemetry section for hosted deployments).
+
+Want to keep automatic telemetry off through your deployment configuration? Set `DO_NOT_TRACK=1`. This overrides any saved consent and hides the banner.
+
+## What automatic telemetry never includes
+
+- Prompts, conversations, AI responses, system instructions, tool calls or tool results.
+- API keys, passwords, access tokens or provider credentials.
+- Model names, provider URLs, client names or account identifiers.
+- Email addresses, personal account details or tenant information.
+- Request logs, message bodies, raw error messages or stack traces.
+- Token consumption, billing information or financial records.
+
+Tiller routes your AI requests. That does not mean we should have access to them. Local Activity logging is separate from installation telemetry; even if you enable more detailed local logging, those logs are not included in automatic reports.
+
+## Why offer telemetry?
+
+Knowing how many installations are running Tiller, which versions people use, and whether features such as fallback routing are useful helps us decide what to improve. Reliability statistics help us prioritise problems without needing access to anyone's conversations or credentials.
+
+Even choosing **Count my install** helps us understand adoption. There is no obligation to participate.
+
+## Open to inspection
+
+Tiller uses [QuollCall](https://github.com/dellarb/quollcall), our own open-source telemetry and feedback service, rather than a closed-source third-party installation analytics SDK. HGO Labs operates the receiving service at `https://telemetry.hgolabs.com`.
+
+You can inspect both the [Tiller reporting integration](../internal/telemetry) and [QuollCall's source code](https://github.com/dellarb/quollcall). The report previews in Tiller are generated locally and do not contact the collector.
+
+## Common questions
+
+**Does Tiller phone home automatically?**  
+Not for installation telemetry before you opt in. Normal connections needed for routing and other configured features are separate.
+
+**Can you identify my installation?**  
+If you choose to share data, a randomly generated, persistent installation ID lets us distinguish one installation from another. It is not derived from your hardware or personal details. Reports from the same installation can be linked, so this is pseudonymous rather than anonymous.
+
+**Will you store my IP address?**  
+QuollCall uses IP addresses temporarily in memory to prevent abuse and does not persist them. Reverse proxies, Cloudflare and other network infrastructure may independently process or retain connection information.
+
+**How often is data sent?**  
+Normally once a day, with additional reporting on opt-in or version changes and startup reporting subject to the SDK's scheduling limits.
+
+**Does usage reporting include activity from before I opted in?**  
+The numerical usage counters start when Tiller starts, so the first usage report can include aggregate activity from earlier in that process. Nothing is sent before consent. No request content is included.
+
+**What if I change my mind?**  
+You can disable automatic reporting at any time. Previously received data is retained according to the collector's policy (365 days by default); disabling does not remotely delete it. See [withdrawing consent](#withdrawing-consent) for the behaviour if the local preference cannot be saved.
+
+**What if the telemetry server is unavailable?**  
+Tiller continues routing normally. Telemetry is not required for the application to operate.
+
+**Can I send feedback without enabling telemetry?**  
+Yes. Feedback is a separate action available through the Feedback button. Your message and any optional reply address you supply are sent only when you submit. The submission also includes the application version and a persistent installation ID, plus basic technical context if you select that option. It does not enable automatic telemetry or attach usage statistics. See [feedback details](#feedback).
+
+---
+
+## Technical reference
+
+The sections below document the exact reporting fields, consent behaviour, local storage and feedback protocol for anyone who wants to inspect the implementation in detail.
 
 ## Consent
 
 Telemetry is **off until the installation administrator turns it on.** The
-installation is in one of three states:
+installation has the following consent states:
 
 | State | Behaviour |
 | --- | --- |
-| Undecided (new install, or an upgrade from a version without telemetry) | Nothing is sent. A banner offers the choice to the administrator. |
+| Undecided (new install, or an upgrade from a version without telemetry) | No automatic telemetry is sent. A banner offers the choice to the administrator. |
 | Enabled: usage metadata (level 2) | Reports are sent as described below. |
 | Enabled: install count only (level 1) | Only the common fields and the envelope are sent: no `metrics` and no `errors`. |
 | Disabled | Nothing is sent automatically. The banner does not return. |
