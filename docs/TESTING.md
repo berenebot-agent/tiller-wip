@@ -129,6 +129,45 @@ neither test nor assertion was changed to improve the timing result. The
 after-run count is one higher because `TestReportHelpers` adds a check for the
 new assertion and diagnostic helpers.
 
+### Current checkout performance check (2026-12-03)
+
+I measured the current checkout (`e35d6510b9c80326b537c833145a8a5e273eeb43`)
+with `./tests/run.sh --all` on the same 6-CPU, 20-GiB agentbox and warm Docker
+and Go caches. The serial baseline is
+`tests/logs/runs/20261202T235710-2-unit,vet,browser,compat,runtime/`; the
+serial follow-up is
+`tests/logs/runs/20261203T000203-2-unit,vet,browser,compat,runtime/`; the
+overlap measurement used `TILLER_TEST_JOBS=2` and is
+`tests/logs/runs/20261203T000601-2-unit,vet,browser,compat,runtime/`. These
+folders retain each test's timing and full diagnostics. Browser runs used four
+isolated shards, each with one Playwright worker.
+
+| Run | Unit | Vet | Browser | Compat | Runtime | Wall | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Baseline, serial | 16.1s | 0.9s | 153.6s | 36.4s | 10.4s | 217.6s | 1,862 pass, 1 fail, 3 skip |
+| Follow-up, serial | 16.8s | 0.9s | 161.6s | 37.2s | 10.2s | 226.8s | 1,861 pass, 2 fail, 3 skip |
+| Opt-in browser overlap | 20.5s | 2.1s | 166.0s | 56.6s | 15.0s | 166.0s | 1,861 pass, 2 fail, 3 skip |
+
+The opt-in overlap cut wall time by 23.7% (1.31×) against the measured
+baseline, below the 3×–5× goal. It also slowed the browser, compatibility, and
+runtime tiers; keep it opt-in. The two browser failures repeated in both
+follow-ups: the `/` hotkey focus assertion and the unique virtual-target
+combobox assertion. No tests, assertions, or skips were changed.
+
+Phase timing shows the four browser shards dominate: router setup and readiness
+took about 17 seconds in the serial baseline, while shard execution took about
+124 seconds. Readiness already runs concurrently. The admin specs share a
+mutable router database within each shard, so increasing Playwright workers per
+shard is not safe until each test gets isolated state. The existing four shards
+already have separate router data directories and dynamically allocated
+ports. Further speedups require that isolation work and measurement; this
+change does not claim the 3×–5× target was reached.
+
+The browser phase timing label now names the work actually being timed
+(`parallel browser shards`) and records the first-run lane duration before
+reporting errors. Earlier output called the full browser shard duration
+`all endpoints ready`, which obscured the actual cost center.
+
 ## Run folder layout
 
 Every run produces a folder named `<UTC timestamp>-<pid>-<tiers>`:

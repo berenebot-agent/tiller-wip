@@ -319,7 +319,7 @@ if [ -n "$failed" ]; then
     echo "FAIL: never became ready:$failed" >&2
     exit 1
 fi
-phase_timing "all endpoints ready"
+phase_timing "parallel browser shards"
 
 echo "==> Running Playwright browser suite"
 # Run one Playwright shard per isolated router. Each process has a normal,
@@ -436,8 +436,8 @@ else
     failing_shards+=("activity")
 fi
 fi
-phase_timing "parallel shards done"
 if [ -z "${TILLER_BROWSER_SPECS:-}" ]; then
+phase_timing "first-run lane"
 if firstrun_lane; then
     shard_rcs+=(0)
 else
@@ -446,6 +446,7 @@ else
     failing_shards+=("firstrun")
 fi
 fi
+phase_timing "browser suite complete"
 for rc in "${shard_rcs[@]}"; do
     [ "$rc" -gt "$playwright_status" ] && playwright_status=$rc
 done
@@ -498,4 +499,3 @@ if [ "$playwright_status" -ne 0 ]; then
     fi
     exit "$playwright_status"
 fi
-phase_timing "browser suite complete"
