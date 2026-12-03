@@ -92,7 +92,14 @@ async function harness(page) {
     const h = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     window.recovery = { data: [], missing: [] };
     window.calls = [];
-    window.panel = new LiveRequests(document.querySelector('#fixture'), { api: async (path, options) => { window.calls.push({ path, options }); return options ? window.recovery : { data: [] }; }, h, date: h, when: ms => `${Math.floor(ms / 1000)} sec ago`, requestIdentity: row => h(row.requested_model), rowCache: row => `${row.input_tokens ?? '—'} / ${row.output_tokens ?? '—'}` });
+    window.panel = new LiveRequests(document.querySelector('#fixture'), {
+      api: async (path, options) => { window.calls.push({ path, options }); return options ? window.recovery : { data: [] }; },
+      h, date: h, when: ms => `${Math.floor(ms / 1000)} sec ago`,
+      requestIdentity: row => h(row.requested_model),
+      rowCache: row => `${row.input_tokens ?? '—'} / ${row.output_tokens ?? '—'}`,
+      activityErrorBox: ({ route, status, summary, detail }) =>
+        `<div class="activity-attempt activity-error-box attempt-failed" data-error-detail="${h(detail.body)}">${h(route)} ${h(status)} ${h(summary)}</div>`,
+    });
     await window.panel.start();
     window.makeRow = (id, extra = {}) => ({ id, client_name: 'Client', requested_model: 'route/model', created_at: new Date(Date.now()).toISOString(), state: 'running', revision: 1, attempts: [], ...extra });
   });
@@ -120,6 +127,27 @@ test('rows update in place, sort running first, expire, and hold expanded fallba
   await expect(page.locator('#live-requests-body .live-model-box')).toHaveClass(/attempt-failed/);
   await page.clock.fastForward(31000);
   await expect(page.locator('#live-requests-body tbody')).toHaveCount(0);
+});
+
+test('live failures render a single request error on desktop and mobile', async ({ page }) => {
+  await harness(page);
+  await page.evaluate(() => panel.onRequest(makeRow('failed-stream', {
+    client_request_id: 'failed-stream',
+    state: 'failed',
+    completed_at: new Date(Date.now()).toISOString(),
+    http_status: 502,
+    error_text: 'upstream_stream_error',
+    fallback_used: true,
+    attempts: [{ provider: 'fixture-provider', model: 'mock-model', result: 'failed', http_status: 200 }],
+  })));
+  for (const container of ['#live-requests-body', '#mobile-activity-body']) {
+    const target = page.locator(`${container} [data-live-request="failed-stream"] .live-model-target`);
+    await expect(target.locator('.activity-attempt')).toHaveCount(1);
+    const error = target.locator('.activity-error-box');
+    await expect(error).toContainText('fixture-provider/mock-model HTTP 502');
+    await expect(error).toHaveAttribute('data-error-detail', /Request ID: failed-stream/);
+    await expect(target.getByRole('button', { name: /Fallback/ })).toHaveCount(1);
+  }
 });
 
 test('reconciliation recovers a missed completion without undoing newer state or loading history', async ({ page }) => {
