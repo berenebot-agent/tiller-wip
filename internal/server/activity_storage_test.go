@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tiller-router/tiller-router/internal/database"
 	"github.com/tiller-router/tiller-router/internal/store"
@@ -43,9 +44,9 @@ func TestLocalActivityStorage(t *testing.T) {
 	insert(sc, "failure", 502, &upstream)
 	insert(other, "other", 502, &upstream)
 
-	assertSizes := func(errorBytes, messageBytes int, hasActivity bool) float64 {
+	assertSizes := func(path string, errorBytes, messageBytes int, hasActivity bool) float64 {
 		t.Helper()
-		status, payload, headers := api.request(http.MethodGet, activityStorageTestPath, nil)
+		status, payload, headers := api.request(http.MethodGet, path, nil)
 		if status != http.StatusOK || headers.Get("Cache-Control") != "no-store" ||
 			payload["error_body_bytes"] != float64(errorBytes) ||
 			payload["message_body_bytes"] != float64(messageBytes) ||
@@ -56,7 +57,22 @@ func TestLocalActivityStorage(t *testing.T) {
 		if !ok || total <= float64(errorBytes+messageBytes) {
 			t.Fatalf("total Activity storage = %v", payload["total_bytes"])
 		}
+		if stamp, _ := payload["calculated_at"].(string); stamp == "" {
+			t.Fatal("missing calculation timestamp")
+		} else if _, err := time.Parse(time.RFC3339Nano, stamp); err != nil {
+			t.Fatalf("invalid calculation timestamp: %v", err)
+		}
+		if payload["other_bytes"] != total-float64(errorBytes+messageBytes) {
+			t.Fatalf("storage breakdown does not add up: %v", payload)
+		}
 		return total
+	}
+	assertCacheMiss := func() {
+		t.Helper()
+		status, _, _ := api.request(http.MethodGet, activityStorageTestPath+"?cached=1", nil)
+		if status != http.StatusNoContent {
+			t.Fatalf("empty Activity storage cache: status %d", status)
+		}
 	}
 	deleteCategory := func(category string, wantStatus int) {
 		t.Helper()
@@ -67,7 +83,12 @@ func TestLocalActivityStorage(t *testing.T) {
 	}
 	errorBytes := len(request) + len(upstream) + 2*len(attempt)
 	messageBytes := len(request) + 2*len(response)
-	totalBeforeClear := assertSizes(errorBytes, messageBytes, true)
+	assertCacheMiss()
+	api.server.pruneRequestLogs(ctx)
+	totalBeforeClear := assertSizes(activityStorageTestPath+"?cached=1", errorBytes, messageBytes, true)
+	if api.server.cachedActivityStorage(other.AccountID()) != nil {
+		t.Fatal("local snapshot leaked into another account's cache")
+	}
 	deleteCategory("invalid", http.StatusNotFound)
 	csrf := api.csrf
 	api.csrf = ""
@@ -75,7 +96,8 @@ func TestLocalActivityStorage(t *testing.T) {
 	api.csrf = csrf
 
 	deleteCategory("messages", http.StatusNoContent)
-	if total := assertSizes(errorBytes, 0, true); total >= totalBeforeClear {
+	assertCacheMiss()
+	if total := assertSizes(activityStorageTestPath, errorBytes, 0, true); total >= totalBeforeClear {
 		t.Fatalf("clearing message bodies did not reduce used Activity pages: %v >= %v", total, totalBeforeClear)
 	}
 	okRow, err := sc.ActivityBodies(ctx, "success")
@@ -88,8 +110,9 @@ func TestLocalActivityStorage(t *testing.T) {
 	}
 
 	insert(sc, "new-success", 200, nil)
+	assertSizes(activityStorageTestPath+"?cached=1", errorBytes, 0, true)
 	deleteCategory("errors", http.StatusNoContent)
-	assertSizes(0, len(request)+len(response), true)
+	assertSizes(activityStorageTestPath, 0, len(request)+len(response), true)
 	failed, err = sc.ActivityBodies(ctx, "failure")
 	if err != nil || failed.RequestBody != nil || failed.ErrorBody != nil || failed.RequestBodyTruncated || failed.ErrorBodyTruncated {
 		t.Fatalf("failure bodies or truncation flags remained after clear: %v", err)
@@ -100,7 +123,7 @@ func TestLocalActivityStorage(t *testing.T) {
 	}
 
 	deleteCategory("total", http.StatusNoContent)
-	assertSizes(0, 0, false)
+	assertSizes(activityStorageTestPath, 0, 0, false)
 	attempts, err = sc.ListRequestAttempts(ctx, "success")
 	if err != nil || len(attempts) != 0 {
 		t.Fatalf("total clear left local attempts: count %d, error %v", len(attempts), err)
@@ -112,6 +135,7 @@ func TestLocalActivityStorage(t *testing.T) {
 
 	for _, request := range []struct{ method, path string }{
 		{http.MethodGet, activityStorageTestPath},
+		{http.MethodGet, activityStorageTestPath + "?cached=1"},
 		{http.MethodDelete, activityStorageTestPath + "/total"},
 	} {
 		w := httptest.NewRecorder()
@@ -127,6 +151,7 @@ func TestHostedActivityStorageUnavailable(t *testing.T) {
 	app, _, _ := newHostedCallbackHarness(t)
 	for _, request := range []struct{ method, path string }{
 		{http.MethodGet, activityStorageTestPath},
+		{http.MethodGet, activityStorageTestPath + "?cached=1"},
 		{http.MethodDelete, activityStorageTestPath + "/total"},
 	} {
 		w := httptest.NewRecorder()

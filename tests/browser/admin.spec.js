@@ -235,21 +235,47 @@ test('mobile: Single-key card route summary and Settings entry point', async ({ 
   await expect(page.locator('#form-dialog')).toBeHidden();
 });
 
-test('logging storage confirms a scoped clear and refreshes its readouts', async ({ page }) => {
-  const sizes = { total_bytes: 5242880, error_body_bytes: 1536, message_body_bytes: 4096, has_activity: true };
+test('logging storage shows cached sizes while refreshing and confirms a scoped clear', async ({ page }) => {
+  const sizes = { total_bytes: 8192, error_body_bytes: 1536, message_body_bytes: 4096, other_bytes: 2560, has_activity: true };
   const cleared = [];
-  await page.route('**/api/admin/activity/storage', route => route.fulfill({ json: sizes }));
+  const cachedAt = new Date(Date.now() - 12 * 60_000).toISOString();
+  let releaseRefresh;
+  const pendingRefresh = new Promise(resolve => { releaseRefresh = resolve; });
+  let failRefresh = false;
+  await page.route(/\/api\/admin\/activity\/storage\?cached=1$/, route => route.fulfill({
+    json: { ...sizes, calculated_at: cachedAt },
+  }));
+  await page.route('**/api/admin/activity/storage', async route => {
+    await pendingRefresh;
+    if (failRefresh) {
+      await route.fulfill({ status: 500, json: { error: { message: 'Could not load Activity storage.' } } });
+      return;
+    }
+    await route.fulfill({ json: { ...sizes, calculated_at: new Date().toISOString() } });
+  });
   await page.route('**/api/admin/activity/storage/*', async route => {
     cleared.push([route.request().method(), new URL(route.request().url()).pathname]);
     sizes.error_body_bytes = 0;
+    sizes.other_bytes = 4096;
     await route.fulfill({ status: 204 });
   });
   await openAdmin(page);
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('tab', { name: 'Logging' }).click();
-  await expect(page.locator('[data-log-size="total"]')).toHaveText('5 MiB');
-  await expect(page.locator('[data-log-size="errors"]')).toHaveText('1.5 KiB');
-  await expect(page.locator('[data-log-size="messages"]')).toHaveText('4 KiB');
+  const status = page.locator('#activity-storage-status');
+  const spinner = page.locator('.log-storage-spinner');
+  try {
+    await expect(page.locator('[data-log-size="total"]')).toHaveText('8 KiB');
+    await expect(page.locator('[data-log-size="errors"]')).toHaveText('1.5 KiB');
+    await expect(page.locator('[data-log-size="messages"]')).toHaveText('4 KiB');
+    await expect(page.locator('[data-log-size="other"]')).toHaveText('2.5 KiB');
+    await expect(status).toHaveText('12 minutes ago · Updating…');
+    await expect(spinner).toBeVisible();
+  } finally {
+    releaseRefresh();
+  }
+  await expect(status).toHaveText('Updated just now');
+  await expect(spinner).toBeHidden();
 
   const clearErrors = page.locator('#settings-form').getByRole('button', { name: 'Clear detailed error bodies' });
   const confirmation = page.locator('#confirm-dialog');
@@ -264,7 +290,16 @@ test('logging storage confirms a scoped clear and refreshes its readouts', async
   await expect(page.locator('[data-log-size="errors"]')).toHaveText('0 B');
   await expect(clearErrors).toBeDisabled();
   await expect(page.locator('[data-log-size="messages"]')).toHaveText('4 KiB');
+  await expect(page.locator('[data-log-size="other"]')).toHaveText('4 KiB');
   expect(cleared).toEqual([['DELETE', '/api/admin/activity/storage/errors']]);
+
+  failRefresh = true;
+  await page.getByRole('tab', { name: 'Routing' }).click();
+  await page.getByRole('tab', { name: 'Logging' }).click();
+  await expect(page.locator('#activity-storage-error')).toHaveText('Could not load Activity storage.');
+  await expect(page.locator('[data-log-size="total"]')).toHaveText('8 KiB');
+  await expect(status).toHaveText('Updated 12 minutes ago');
+  await expect(spinner).toBeHidden();
 });
 
 test('switch-activation waits for a completed mouse click and accepts keyboard activation', async ({ page }) => {

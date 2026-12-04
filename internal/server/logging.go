@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/tiller-router/tiller-router/internal/config"
 	"github.com/tiller-router/tiller-router/internal/database"
 	"github.com/tiller-router/tiller-router/internal/id"
 	"github.com/tiller-router/tiller-router/internal/providers"
@@ -378,6 +379,12 @@ func clientCausedFailure(attempt requestAttempt) bool {
 func (s *Server) pruneRequestLogs(ctx context.Context) {
 	_ = s.storeHandle().PruneRequestLogs(ctx, time.Now())
 	s.invalidateAllUsageAggregates()
+	if s.config.Mode != config.ModeHosted && ctx.Err() == nil {
+		_, err := s.refreshActivityStorage(ctx, s.scopeFor(database.LocalAccountID))
+		if err != nil && ctx.Err() == nil && s.logger != nil {
+			s.logger.Warn("scheduled Activity storage refresh failed", "error_class", fmt.Sprintf("%T", err))
+		}
+	}
 }
 
 // outputObserver records the delay from an attempt's start to its first

@@ -382,8 +382,9 @@
               <div class="setting-control setting-inline log-storage-control">
                 <span data-log-size="total" aria-live="polite">Loading…</span>
                 <button class="btn btn-small btn-danger" type="button" data-clear-logs="total" aria-label="Clear all Activity" disabled>Clear</button>
+                <span class="setting-inline log-storage-status" role="status"><span class="log-storage-spinner" aria-hidden="true" hidden></span><span id="activity-storage-status"></span></span>
               </div>
-              <span class="setting-tip">Storage in use by Activity, including SQLite overhead. Cleared space is reclaimed on disk during maintenance.</span>
+              <span class="setting-tip">Total includes error bodies, message bodies, metadata and SQLite overhead. Cleared space is reclaimed on disk during maintenance.</span>
             </div>
             <div class="setting-row"><span class="setting-label">Log new clients</span><div class="setting-control"><label class="toggle-label"><input class="switch" name="default_logging_enabled" type="checkbox" aria-label="Log new clients by default"></label></div><span class="setting-tip">Whether newly created clients record request metadata. Each client can override this.</span></div>
             <div class="setting-row"><span class="setting-label">Detailed error logging</span><div class="setting-control setting-inline log-storage-control"><label class="toggle-label"><input class="switch" name="log_error_bodies" type="checkbox" aria-label="Detailed error logging"></label>
@@ -398,6 +399,11 @@
                 <button class="btn btn-small btn-danger" type="button" data-clear-logs="messages" aria-label="Clear message bodies" disabled>Clear</button>
               </span>
             </div><span class="setting-tip">Opt-in, off by default: stores client request and response bodies, including prompts, tool calls and reasoning, up to 1 MiB each. Streaming responses include wire events. Activity and exports are sensitive and storage use may grow quickly. Client overrides may enable capture independently. Turning this off does not delete stored bodies.</span></div>
+            <div class="setting-row" data-local-log-storage hidden>
+              <span class="setting-label">Activity metadata and SQLite overhead</span>
+              <span class="setting-control" data-log-size="other" aria-live="polite">Loading…</span>
+              <span class="setting-tip">Request and attempt history, indexes, and overhead within SQLite pages in use.</span>
+            </div>
             <div class="setting-row"><label class="setting-label" for="default_retention_days">Default retention (days)</label><div class="setting-control"><input autocomplete="off" id="default_retention_days" name="default_retention_days" type="number" min="1" step="1" required></div><span class="setting-tip">How long request metadata is kept for new clients. Existing clients keep their own retention.</span></div>
             <p class="form-error" id="activity-storage-error" role="alert" data-local-log-storage hidden></p>
             <p class="form-error" id="settings-error" role="alert"></p>

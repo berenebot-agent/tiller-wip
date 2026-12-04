@@ -3324,6 +3324,7 @@ filterInput('#global-activity-search', value => { globalActivityFeed.setSearch(v
 let authHeaderDirty = false;
 let authHeaderClear = false;
 let activityStorageBusy = false;
+let activityStorageSizes = null;
 const activityStoragePath = '/api/admin/activity/storage';
 const activityStorageActions = {
   total: {
@@ -3352,6 +3353,33 @@ function formatActivityBytes(bytes) {
   }
 }
 
+function renderActivityStorageStatus() {
+  const status = $('#activity-storage-status');
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activityStorageSizes?.calculated_at)) / 60000));
+  const age = minutes > 0 ? `${minutes} minute${minutes === 1 ? '' : 's'} ago` : 'just now';
+  const label = activityStorageSizes
+    ? (activityStorageBusy ? `${age} · Updating…` : `Updated ${age}`)
+    : (activityStorageBusy ? 'Calculating…' : '');
+  if (status.textContent !== label) status.textContent = label;
+  $('.log-storage-spinner').hidden = !activityStorageBusy;
+}
+
+function renderActivityStorageSizes(sizes) {
+  activityStorageSizes = sizes;
+  const bytes = {
+    total: sizes.total_bytes,
+    errors: sizes.error_body_bytes,
+    messages: sizes.message_body_bytes,
+    other: sizes.other_bytes,
+  };
+  for (const [kind, size] of Object.entries(bytes)) {
+    const readout = $(`[data-log-size="${kind}"]`);
+    readout.textContent = formatActivityBytes(size);
+    readout.title = `${size.toLocaleString()} bytes`;
+  }
+  renderActivityStorageStatus();
+}
+
 async function refreshActivityStorage(category) {
   if (runtimeMode === 'hosted' || activityStorageBusy) return;
   activityStorageBusy = true;
@@ -3359,27 +3387,41 @@ async function refreshActivityStorage(category) {
   const errorBox = $('#activity-storage-error');
   errorBox.textContent = '';
   buttons.forEach(button => button.disabled = true);
+  renderActivityStorageStatus();
   try {
     if (category) {
       try {
         await api(`${activityStoragePath}/${category}`, { method: 'DELETE' });
+        activityStorageSizes = null;
+        $$('[data-log-size]').forEach(size => {
+          size.textContent = '—';
+          size.removeAttribute('title');
+        });
+        renderActivityStorageStatus();
         flash(activityStorageActions[category].done);
       } catch (error) {
         errorBox.textContent = errorMessage(error);
       }
+    } else {
+      const cached = await api(`${activityStoragePath}?cached=1`).catch(() => null);
+      if (cached) renderActivityStorageSizes(cached);
     }
     const sizes = await api(activityStoragePath);
-    const bytes = { total: sizes.total_bytes, errors: sizes.error_body_bytes, messages: sizes.message_body_bytes };
-    buttons.forEach(button => {
-      const kind = button.dataset.clearLogs;
-      $(`[data-log-size="${kind}"]`).textContent = formatActivityBytes(bytes[kind]);
-      button.disabled = kind === 'total' ? !sizes.has_activity : bytes[kind] === 0;
-    });
+    renderActivityStorageSizes(sizes);
   } catch (error) {
     if (!errorBox.textContent) errorBox.textContent = errorMessage(error);
-    $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
+    if (!activityStorageSizes) $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
   } finally {
     activityStorageBusy = false;
+    renderActivityStorageStatus();
+    if (activityStorageSizes) {
+      const availability = {
+        total: activityStorageSizes.has_activity,
+        errors: activityStorageSizes.error_body_bytes > 0,
+        messages: activityStorageSizes.message_body_bytes > 0,
+      };
+      buttons.forEach(button => button.disabled = !availability[button.dataset.clearLogs]);
+    }
   }
 }
 
@@ -3786,6 +3828,7 @@ setInterval(() => {
 // Relative age changes without additional network requests.
 setInterval(() => {
   if (state.view === 'providers' && !document.hidden) renderProviderUsage();
+  if (state.view === 'settings' && settingsTab === 'logging' && runtimeMode !== 'hosted' && !document.hidden) renderActivityStorageStatus();
 }, 30000);
 document.addEventListener('visibilitychange', () => {
   if (state.view === 'providers' && !document.hidden) loadQuota();

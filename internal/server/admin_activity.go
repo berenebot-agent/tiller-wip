@@ -240,16 +240,22 @@ func (s *Server) clearActivity(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getActivityStorage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.flushActivity(r.Context()); err != nil {
-		activityReadError(w, err, "Could not load Activity storage.")
+	sc := s.scope(r)
+	if r.URL.Query().Get("cached") == "1" {
+		snapshot := s.cachedActivityStorage(sc.AccountID())
+		if snapshot == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, snapshot)
 		return
 	}
-	sizes, err := s.scope(r).ActivityStorage(r.Context())
+	snapshot, err := s.refreshActivityStorage(r.Context(), sc)
 	if err != nil {
 		activityReadError(w, err, "Could not load Activity storage.")
 		return
 	}
-	writeJSON(w, http.StatusOK, sizes)
+	writeJSON(w, http.StatusOK, snapshot)
 }
 
 func (s *Server) clearActivityStorage(w http.ResponseWriter, r *http.Request) {
@@ -276,6 +282,7 @@ func (s *Server) clearActivityStorage(w http.ResponseWriter, r *http.Request) {
 		activityReadError(w, err, failure)
 		return
 	}
+	s.invalidateActivityStorage(sc.AccountID())
 	if category == "total" {
 		s.invalidateUsageAggregates(sc.AccountID())
 	}
