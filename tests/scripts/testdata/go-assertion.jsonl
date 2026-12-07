@@ -1,0 +1,6 @@
+{"Time":"2026-12-02T23:30:21.613576605Z","Action":"run","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestTillerReportProbeAssertion"}
+{"Time":"2026-12-02T23:30:21.613660025Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestTillerReportProbeAssertion","Output":"=== RUN   TestTillerReportProbeAssertion\n"}
+{"Time":"2026-12-02T23:30:21.613703764Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestTillerReportProbeAssertion","Output":"    zz_report_probe_test.go:10: NOTE intentional assertion failure probe\n"}
+{"Time":"2026-12-02T23:30:21.613707837Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestTillerReportProbeAssertion","Output":"    zz_report_probe_test.go:11: ASSERT expected 3, got 2\n"}
+{"Time":"2026-12-02T23:30:21.613714797Z","Action":"output","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestTillerReportProbeAssertion","Output":"--- FAIL: TestTillerReportProbeAssertion (0.00s)\n"}
+{"Time":"2026-12-02T23:30:21.613717677Z","Action":"fail","Package":"github.com/tiller-router/tiller-router/tests/fixturectl","Test":"TestTillerReportProbeAssertion","Elapsed":0}

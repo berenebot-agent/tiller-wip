@@ -24,6 +24,19 @@ fi
 ts=$(date +%s)
 exec > >(python3 -u tests/scripts/ts-filter.py | tee "$LOG_FILE") 2>&1
 
+if [ "${TILLER_TEST_PROTOCOL:-0}" = 1 ]; then
+    EVENT_FILE="$TILLER_TEST_DIR/compat.events"
+    : > "$EVENT_FILE"
+fi
+event_record() {
+    [ -n "${EVENT_FILE:-}" ] || return 0
+    printf '%s\t' "$@" | sed 's/\t$//' >> "$EVENT_FILE"
+    printf '\n' >> "$EVENT_FILE"
+}
+event_identity() {
+    printf 'tests/compatibility/%s probe' "$1"
+}
+
 probe_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
 sdk_router_port=${TILLER_COMPAT_ROUTER_PORT:-$(probe_port)}
 sdk_mock_port=$(probe_port)
@@ -37,7 +50,7 @@ prime_data_dir "$sdk_data_dir"
 prime_data_dir "$hermes_data_dir"
 
 stop_containers() {
-    containers=$(docker ps -aq --filter "name=$run_id-router-" --filter "name=$run_id-mock-")
+    containers=$(docker ps -aq --filter "name=$run_id-router-" --filter "name=$run_id-mock-" --filter "name=$run_id-probe-")
     if [ -n "$containers" ]; then docker rm -f $containers >/dev/null 2>&1 || true; fi
 }
 
@@ -53,7 +66,9 @@ cleanup() {
     [ -n "${hermes_status:-}" ] && [ "$hermes_status" -ne 0 ] && rc="$hermes_status"
     echo "==> compatibility suite: rc=$rc, log: $LOG_FILE" >&2
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 stop_containers
 
 export DOCKER_BUILDKIT=1
@@ -108,6 +123,9 @@ start_mock "$run_id-mock-hermes" "$hermes_mock_port"
 start_router "$run_id-router-sdk" "$sdk_router_port" "$sdk_data_dir"
 start_router "$run_id-router-hermes" "$hermes_router_port" "$hermes_data_dir"
 
+sdk_started=$(date +%s.%N)
+sdk_id=$(event_identity SDK)
+event_record BEGIN "$sdk_id" tests/compatibility/run.sh
 docker run --rm --network host \
     -e TILLER_COMPAT_BASE_URL="http://127.0.0.1:$sdk_router_port" \
     -e TILLER_COMPAT_MOCK_BASE_URL="http://127.0.0.1:$sdk_mock_port/v1" \
@@ -118,6 +136,9 @@ sdk_pid=$!
 # Preserve the existing restart coverage for the Hermes environment.
 docker stop "$run_id-router-hermes" >/dev/null
 start_router "$run_id-router-hermes" "$hermes_router_port" "$hermes_data_dir"
+hermes_started=$(date +%s.%N)
+hermes_id=$(event_identity Hermes)
+event_record BEGIN "$hermes_id" tests/compatibility/run.sh
 docker run --rm --network host \
     -e TILLER_COMPAT_BASE_URL="http://127.0.0.1:$hermes_router_port" \
     -e TILLER_COMPAT_MOCK_BASE_URL="http://127.0.0.1:$hermes_mock_port/v1" \
@@ -128,6 +149,19 @@ sdk_status=0
 hermes_status=0
 wait "$sdk_pid" || sdk_status=$?
 wait "$hermes_pid" || hermes_status=$?
+sdk_ended=$(date +%s.%N)
+hermes_ended=$(date +%s.%N)
+sdk_ms=$(awk "BEGIN {printf \"%d\", ($sdk_ended - $sdk_started) * 1000}")
+hermes_ms=$(awk "BEGIN {printf \"%d\", ($hermes_ended - $hermes_started) * 1000}")
+event_record TEST "$([ "$sdk_status" -eq 0 ] && echo PASS || echo FAIL)" "$sdk_id" "$sdk_ms"
+event_record TEST "$([ "$hermes_status" -eq 0 ] && echo PASS || echo FAIL)" "$hermes_id" "$hermes_ms"
+if [ "$sdk_status" -ne 0 ]; then
+    event_record ASSERT "$sdk_id" "tests/compatibility/run.sh:$LINENO: exit status expected 0, got $sdk_status"
+fi
+if [ "$hermes_status" -ne 0 ]; then
+    event_record ASSERT "$hermes_id" "tests/compatibility/run.sh:$LINENO: exit status expected 0, got $hermes_status"
+fi
+event_record SUMMARY 2
 
 te=$(date +%s)
 echo
