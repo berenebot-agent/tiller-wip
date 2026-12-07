@@ -27,7 +27,7 @@
 Tiller sits between your LLM clients and your upstream providers. Clients keep a stable **endpoint, API key and model name**. You change what sits behind it — a route change applies to new requests immediately. Regardless of what model the client requests, Tiller sends the request to your selected model and the client need know no difference. No restart, no CLI, no config editing. Steer a client key from the control panel by picking any real or virtual model:
 
 <p align="center">
-  <img src="assets/media/screenshots/instant-switch-models.png" width="840" alt="Instant model switch from the Tiller control panel">
+  <img src="assets/media/screenshots/tiller_model_switch.gif" width="840" alt="Instant model switch from the Tiller control panel">
 </p>
 
 > **Tiller does not try to choose the model for you. It gives you the tiller.**
