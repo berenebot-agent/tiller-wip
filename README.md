@@ -4,7 +4,7 @@
 
 <h1 align="center">Tiller Router</h1>
 
-## One endpoint. One key per client. Steer the models behind it.
+<p align="center"><strong>Switch models without reconfiguring your tools.</strong></p>
 
 Switch models without reconfiguring your tools.
 
@@ -58,9 +58,7 @@ Now steer the real route from Tiller instead of changing the client.
 
 ---
 
-## Client keys
-
-Two client key types cover the two ways tools talk to an LLM API:
+## Client Types
 
 ### Single — one key, one route
 
@@ -90,7 +88,7 @@ Configure the ordered target list in the control panel:
   <img src="assets/media/screenshots/auto_fallback.png" width="420" alt="Editing a virtual model's ordered fallback list">
 </p>
 
-**Ordered fallback:** if an upstream attempt fails before client-visible output begins, Tiller may try the next configured target — the order you configure is the order Tiller uses.
+**Ordered fallback:** if an upstream attempt fails before client-visible output begins, Tiller will try the next configured target — the order you configure is the order Tiller uses.
 
 Each attempt is visible in Activity, including the fallback — the client gets a valid response and never knows there was a failure:
 
