@@ -5,15 +5,12 @@
 <p align="center"><strong>Tiller Router</strong></p>
 <p align="center">Switch models without reconfiguring your tools.</p>
 
-Switch models without reconfiguring your tools.
-
 Tiller is a self-hosted LLM router. Point your tools at one endpoint and give each its own key. Change one tool’s route in the web UI and its next request uses the new model. Same URL, same key, same model name. Your other tools stay put.
 
 <p align="center">
   <img src="assets/media/screenshots/tiller_model_switch.gif" width="840" alt="Instant model switch from the Tiller control panel">
 </p>
 
----
 ## Quick Start
 
 1. **Prepare a directory:**
@@ -55,8 +52,6 @@ Tiller is a self-hosted LLM router. Point your tools at one endpoint and give ea
 
 Now steer the real route from Tiller instead of changing the client.
 
----
-
 ## Client Types
 
 ### Single — one key, one route
@@ -66,8 +61,6 @@ Exposes one stable model identity — usually something simple like `main` — b
 ### Catalogue — a controlled model list
 
 Exposes a controlled subset of Tiller's catalogue through `GET /v1/models`, with per-client model permissions. Useful to curate exactly which providers and models appear for a client to save wading through hundreds of rows of models you don't use.
-
----
 
 ## Virtual models
 
@@ -94,8 +87,6 @@ Each attempt is visible in Activity, including the fallback — the client gets 
 <p align="center">
   <img src="assets/media/screenshots/fallback.png" width="840" alt="Activity view showing a failed attempt followed by a successful fallback">
 </p>
-
----
 
 ## Supported providers
 
@@ -135,12 +126,6 @@ Tiller includes adapters for a broad set of native and OpenAI-compatible provide
 - llama.cpp
 
 </details>
-
----
-
-
-
----
 
 ## Build From Source
 
@@ -194,8 +179,6 @@ embedding Tiller as another application's LLM gateway, hosted Compose
 networking, hosted Google sign-in and Turnstile, and DNS recovery after
 restarts.
 
----
-
 ## API example
 
 ```bash
@@ -224,8 +207,6 @@ With a Single key, `main` can be redirected from the control panel without chang
 
 See the [client integrations guide](docs/client-integrations.md) for SDK examples, client configuration, cURL probes, and reusable application clients.
 
----
-
 ## Design principles
 
 - **Steerable over clever** — if you configure `A → B → C`, Tiller won't decide it prefers `C → A → B` based on an opaque score.
@@ -233,8 +214,6 @@ See the [client integrations guide](docs/client-integrations.md) for SDK example
 - **Failure should be boring** — a rate-limited upstream falls through to the next target without turning into an emergency reconfiguration.
 - **Keep infrastructure small** — Go, SQLite, one container, few dependencies.
 - **Don't collect content you don't need** — Activity answers "what route did this request take?", not "what did it say?". Activity is metadata-only by default. If the administrator explicitly enables Detailed Error Logging, failed request bodies and provider error bodies may be stored, bounded to 1 MiB, and Activity exports containing those records must be treated as sensitive.
-
----
 
 ## Data and security
 
@@ -247,8 +226,6 @@ Client API-key secrets are shown once and stored in hashed form for authenticati
 For anything other than local-only use: use HTTPS, put Tiller behind a trusted reverse proxy, use a strong admin password, protect the data directory and exported backups, and do not expose the control panel casually to the public internet. See [SECURITY.md](SECURITY.md).
 
 **Container posture — hardening is opt-in.** Out of the box the container already runs with a read-only rootfs, a scratch `/tmp` tmpfs, and `no-new-privileges`: it starts as root at boot, self-fixes `./data` ownership, drops to the runtime user, and serves. For internet-exposed deployments you can go further by adding `cap_drop: [ALL]` and forcing a strict non-root `user:` — the repository's `docker-compose.yml` shows the exact commented block. Two rules: `cap_drop ALL` removes the capabilities the boot-time ownership fix needs, so it requires `user:` alongside it; and with `user:` set, the ownership fix is skipped, so `./data` must already exist owned by that user (otherwise startup fails with a logged remediation telling you the expected owner).
-
----
 
 ## Development
 
@@ -263,15 +240,11 @@ docker compose build
 
 The project currently targets the Go version declared in `go.mod`.
 
----
-
 ## Project status
 
 Tiller Router is at **0.1**, its first stable release, after ten public betas. The routing model is intentionally narrow and already useful. Because the version is still `0.x`, the public API, migrations and provider compatibility surface may change between minor releases before `1.0`; the [changelog](CHANGELOG.md) calls out breaking changes and upgrade steps. The near-term priority is still reliability and hardening.
 
 Likely areas for upcoming `0.x` releases include: additional provider validation, richer provider health, cost-aware routing, additional capability metadata, experimental subscription-backed providers such as Codex, and further hardening and operational polish.
-
----
 
 ## Contributing
 
@@ -280,8 +253,6 @@ Issues and pull requests are welcome. The project intentionally favours a small,
 > **Make LLM clients easy to steer without making the router itself complicated.**
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
-
----
 
 ## Licence
 
