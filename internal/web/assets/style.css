@@ -163,7 +163,13 @@ main{max-width:1500px;margin:0 auto;padding:28px 28px 64px}
 .model-provider{font:500 11px var(--mono);color:#385b75}
 
 /* --- Flash ---------------------------------------------------------------- */
-.flash{position:sticky;top:66px;z-index:40;display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:16px;border-radius:var(--r-lg);border:1px solid;box-shadow:var(--shadow-pop);font-size:var(--fs)}
+/* The toast floats over the page heading instead of taking a row in the flow:
+   a save acknowledgement must not push the content down for five seconds.
+   Anchored to the top centre of the viewport and clear of the sticky top bar,
+   so it reads as an overlay rather than a layout change. */
+.flash{position:fixed;top:74px;left:50%;transform:translateX(-50%);z-index:60;max-width:min(640px,calc(100vw - 32px));display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--r-lg);border:1px solid;box-shadow:var(--shadow-pop);font-size:var(--fs);animation:flash-in .14s ease-out}
+@keyframes flash-in{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}
+@media(prefers-reduced-motion:reduce){.flash{animation:none}}
 .flash:before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:currentColor}
 .flash-success{background:#f1faf5;border-color:var(--green-line);color:var(--green)}
 .flash-error{background:#fdf4f3;border-color:var(--red-line);color:var(--red-dark)}
@@ -645,6 +651,7 @@ dialog{width:min(580px,calc(100vw - 32px));border:0;border-radius:var(--r-xl);pa
   .nav-quick-label{font-size:11px;line-height:1.1;white-space:nowrap}
   .nav-meta{display:none}
   main{padding:18px 10px 92px}
+  .flash{top:68px}
   .dashboard-header h1{font-size:28px}
   .dashboard-header{padding-bottom:15px}
   .mobile-card{border-radius:7px;padding:13px}
@@ -678,7 +685,7 @@ dialog{width:min(580px,calc(100vw - 32px));border:0;border-radius:var(--r-xl);pa
   .activity-mobile-head{align-items:flex-start;flex-direction:column}
   .activity-mobile-head .btn{width:100%}
 }
-.auth-links{display:flex;justify-content:center;gap:10px;margin-top:14px}.auth-links .btn-link{color:var(--blue);padding:3px 0;font-size:12px}.platform-shell{min-height:100vh;padding:34px 28px;background:var(--canvas)}.platform-card{max-width:1280px;margin:0 auto}.platform-header{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:22px;padding-bottom:18px;border-bottom:1px solid var(--line-dark)}.platform-header h1{margin:3px 0 0;color:var(--ink);font:600 31px var(--sans)}.platform-grid{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:16px}.platform-grid .system-card{min-width:0}.platform-search{display:grid;gap:6px;align-items:stretch;margin-bottom:12px}.platform-search input{width:100%}.platform-list{display:grid;gap:8px;max-height:520px;overflow:auto}.platform-list-item{padding:11px 12px;border:1px solid var(--line);background:#fbfcfd}.platform-list-item strong{display:block;color:var(--ink);font:500 12px var(--mono);overflow-wrap:anywhere}.platform-list-item small{display:block;color:var(--muted);font-size:11px}.platform-list-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.platform-status{display:inline-block;padding:2px 7px;border-radius:999px;background:var(--blue-pale);color:var(--blue-dark);font:500 11px var(--mono)}.platform-status.bad{background:var(--red-bg);color:var(--red)}.platform-status.good{background:var(--green-bg);color:var(--green)}
+.auth-links{display:flex;justify-content:center;gap:10px;margin-top:14px}.auth-links .btn-link{color:var(--blue);padding:3px 0;font-size:12px}.platform-shell{min-height:100vh;padding:34px 28px;background:var(--canvas)}.platform-shell .flash{top:20px}.platform-card{max-width:1280px;margin:0 auto}.platform-header{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:22px;padding-bottom:18px;border-bottom:1px solid var(--line-dark)}.platform-header h1{margin:3px 0 0;color:var(--ink);font:600 31px var(--sans)}.platform-grid{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:16px}.platform-grid .system-card{min-width:0}.platform-search{display:grid;gap:6px;align-items:stretch;margin-bottom:12px}.platform-search input{width:100%}.platform-list{display:grid;gap:8px;max-height:520px;overflow:auto}.platform-list-item{padding:11px 12px;border:1px solid var(--line);background:#fbfcfd}.platform-list-item strong{display:block;color:var(--ink);font:500 12px var(--mono);overflow-wrap:anywhere}.platform-list-item small{display:block;color:var(--muted);font-size:11px}.platform-list-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.platform-status{display:inline-block;padding:2px 7px;border-radius:999px;background:var(--blue-pale);color:var(--blue-dark);font:500 11px var(--mono)}.platform-status.bad{background:var(--red-bg);color:var(--red)}.platform-status.good{background:var(--green-bg);color:var(--green)}
 @media(max-width:1000px){.platform-grid{grid-template-columns:1fr 1fr}.platform-grid .system-card:first-child{grid-column:1/-1}}
 @media(max-width:720px){.platform-shell{padding:22px 12px}.platform-header{align-items:flex-start}.platform-grid{grid-template-columns:1fr}.platform-grid .system-card:first-child{grid-column:auto}}
 
