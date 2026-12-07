@@ -13,7 +13,7 @@ import (
 // MasterKeyFileName is the auto-generated key file inside the data directory.
 // It lives beside the database, not inside it, so a database dump never
 // contains the key; a full data-directory archive does and is treated as
-// secret (see docs/backup_restore_runbook.md).
+// secret (see docs/BACKUP-RESTORE.md).
 const MasterKeyFileName = "master.key"
 
 // PreviousMasterKeyFileName is the retained pre-rotation key sidecar written

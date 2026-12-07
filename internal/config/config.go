@@ -139,7 +139,7 @@ type Config struct {
 	// Zero disables the whole pass, including compaction.
 	BackupInterval time.Duration
 	// BackupRetention is how long snapshots are kept before pruning. Off-host
-	// copies are the operator's responsibility (see docs/backup_restore_runbook.md).
+	// copies are the operator's responsibility (see docs/BACKUP-RESTORE.md).
 	BackupRetention time.Duration
 	// BackupIncludeActivity includes the separate Activity database in restore points.
 	BackupIncludeActivity bool

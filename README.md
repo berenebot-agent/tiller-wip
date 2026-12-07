@@ -205,15 +205,6 @@ TILLER_INGRESS_NETWORK=proxy_network                 # optional external proxy n
 TILLER_INGRESS_NETWORK_EXTERNAL=true                 # set only for a pre-existing network
 ```
 
-## Advanced
-
-Headless and hosted-operation topics: [docs/management-api.md](docs/management-api.md) covers the management API
-(tokens, scopes, quickstart; every instance also serves `/api/admin`, `/api.json`
-and `/api/openapi.json`), and [docs/ADVANCED.md](docs/ADVANCED.md) covers
-embedding Tiller as another application's LLM gateway, hosted Compose
-networking, hosted Google sign-in and Turnstile, and DNS recovery after
-restarts.
-
 ---
 
 ## API example
@@ -242,7 +233,26 @@ With a Single key, `main` can be redirected from the control panel without chang
 
 ### Connect your tools
 
-See the [client integrations guide](docs/client-integrations.md) for SDK examples, client configuration, cURL probes, and reusable application clients.
+See the [client integrations guide](docs/CLIENT-INTEGRATIONS.md) for SDK examples, client configuration, cURL probes, and reusable application clients.
+
+---
+
+## Optional telemetry
+
+Automatic telemetry is **off by default** and entirely opt-in. Choose to share basic installation information, aggregate usage statistics, or nothing at all. No prompts, responses, credentials or request contents are included in automatic reports. All features remain available regardless of your choice. Set `DO_NOT_TRACK=1` to force automatic telemetry off. See [Telemetry & Privacy](docs/TELEMETRY.md) for exactly what is shared.
+
+---
+
+## Documentation
+
+| Guide | What's covered |
+| --- | --- |
+| [Advanced configuration](docs/ADVANCED.md) | Embedding Tiller, hosted deployments and networking |
+| [Backup & restore](docs/BACKUP-RESTORE.md) | Back up your installation and recover from a failure |
+| [Client integrations](docs/CLIENT-INTEGRATIONS.md) | Connect Hermes, Claude Code, Codex, OpenCode and other clients |
+| [Management API](docs/MANAGEMENT-API.md) | Manage Tiller from scripts and other applications |
+| [Telemetry & privacy](docs/TELEMETRY.md) | What you can choose to share |
+| [Testing](docs/TESTING.md) | Run tests and review results |
 
 ---
 
@@ -264,7 +274,7 @@ Tiller stores its state under the configured data directory, normally `./data`. 
 
 Client API-key secrets are shown once and stored in hashed form for authentication. Activity is metadata-only by default. If you explicitly enable Detailed Error Logging, failed request bodies and provider error bodies may be stored, bounded to 1 MiB, and Activity exports containing those records must be treated as sensitive.
 
-For anything other than local-only use: use HTTPS, put Tiller behind a trusted reverse proxy, use a strong admin password, protect the data directory and exported backups, and do not expose the control panel casually to the public internet. See [SECURITY.md](SECURITY.md).
+For anything other than local-only use: use HTTPS, put Tiller behind a trusted reverse proxy, use a strong admin password, protect the data directory and exported backups, and do not expose the control panel casually to the public internet. See [SECURITY.md](SECURITY.md) and the [backup and restore guide](docs/BACKUP-RESTORE.md).
 
 **Container posture — hardening is opt-in.** Out of the box the container already runs with a read-only rootfs, a scratch `/tmp` tmpfs, and `no-new-privileges`: it starts as root at boot, self-fixes `./data` ownership, drops to the runtime user, and serves. For internet-exposed deployments you can go further by adding `cap_drop: [ALL]` and forcing a strict non-root `user:` — the repository's `docker-compose.yml` shows the exact commented block. Two rules: `cap_drop ALL` removes the capabilities the boot-time ownership fix needs, so it requires `user:` alongside it; and with `user:` set, the ownership fix is skipped, so `./data` must already exist owned by that user (otherwise startup fails with a logged remediation telling you the expected owner).
 
@@ -287,9 +297,8 @@ The project currently targets the Go version declared in `go.mod`.
 
 ## Project status
 
-Tiller Router is at **0.1**, its first stable release, after ten public betas. The routing model is intentionally narrow and already useful. Because the version is still `0.x`, the public API, migrations and provider compatibility surface may change between minor releases before `1.0`; the [changelog](CHANGELOG.md) calls out breaking changes and upgrade steps. The near-term priority is still reliability and hardening.
+Tiller Router is in active development. While it is at `0.x`, APIs, database migrations and provider compatibility may change between minor releases. See the [releases](https://github.com/dellarb/tiller-router/releases) and [changelog](CHANGELOG.md) for the latest version, changes and upgrade instructions. The focus remains on reliability and keeping Tiller simple to operate.
 
-Likely areas for upcoming `0.x` releases include: additional provider validation, richer provider health, cost-aware routing, additional capability metadata, experimental subscription-backed providers such as Codex, and further hardening and operational polish.
 
 ---
 

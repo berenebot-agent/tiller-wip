@@ -161,7 +161,7 @@ Hosted tokens default to a 30-day expiry in the UI and no expiry is allowed.
 Password reset does not revoke tokens; "sign out everywhere" asks whether to
 revoke them too. Lifecycle, identity, account export, audit, passkeys and
 billing-style surfaces stay cookie-only. The `TILLER_ADMIN_API_KEY` seed is
-rejected at startup in hosted mode. See `docs/hosted_decisions.md` §13.
+rejected at startup in hosted mode. See the [Management API guide](docs/MANAGEMENT-API.md) for current token permissions and limits.
 
 **Headless embedding seed.** Setting `TILLER_ADMIN_API_KEY` /
 `TILLER_ADMIN_API_KEY_FILE` (local mode only) seeds a single full-power
@@ -246,9 +246,7 @@ platform credential.
 administrator enables the Detailed Error Logging setting, failed request bodies
 and provider error bodies are stored (bounded to 1 MiB). Activity exports
 containing those records must be treated as sensitive. The setting defaults to
-disabled and is presented with a warning in the admin UI. This is the documented
-exception to the AGENTS.md no-content guardrail, which is scoped to default
-logging.
+disabled and is presented with a warning in the admin UI. This is an explicit exception to metadata-only default logging.
 
 Each client key carries its own mode for that content: **inherit** (the
 default — follow the account setting), **always** (capture bodies even when the
@@ -309,15 +307,7 @@ timestamps in `legal_acceptances`.
 
 ## Historical repository contents
 
-Earlier commits contain internal planning documents that have since been removed
-from the tree: an agent working guide (`AGENTS.md`), the hosted design decision
-record (`docs/hosted_decisions.md`) and a pre-launch security review
-(`docs/pre_saas_release_review.md`). They contain no credentials or secrets.
-Every high-severity finding in that review was fixed before the hosted service
-opened, and the remaining items are documented above as accepted tradeoffs. The
-history has deliberately not been rewritten, because those commits were already
-public and a rewrite would break existing clones and release tags. Treat those
-documents as a historical record, not a description of current behaviour.
+Earlier commits contain internal planning and security review documents that have since been removed from the current tree. Every high-severity finding in the pre-launch review was fixed before the hosted service opened. The remaining trade-offs are described above. Those documents are historical records; use this security guide for current behaviour.
 
 For questions that are not security reports, please use the project's normal
 public issue and discussion channels.

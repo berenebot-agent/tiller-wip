@@ -1,18 +1,12 @@
 # Testing
 
-How tests are run, how output is captured, and where to find logs. The short
-version: **run a known set of tiers through `./tests/run.sh`, and never re-run a
-test just to see the full output — it is always on disk.**
-
-For the tier-by-tier guidance (which tier catches which mistake, and the
-run-twice rule for the browser suite), see `AGENTS.md` § "How to test". This
-document covers the runner, the log layout, and retention.
+Use `./tests/run.sh` to run the relevant tests. Each run saves its full output to disk, so you can investigate failures without running the tests again.
 
 ## The unified runner
 
 `./tests/run.sh` runs the selected tiers, writes a complete run folder under
 `tests/logs/runs/<run-id>/`, and prints only a one-line-per-tier summary to
-stdout (cheap for agents and CI).
+the terminal.
 
 ```bash
 ./tests/run.sh                      # default preset: unit + vet + runtime
@@ -28,7 +22,7 @@ There are **no verbosity flags** — all output levels are always written to dis
 
 The older per-tier commands (`./tiller-go.sh`, `tests/browser/run.sh`,
 `tests/compatibility/run.sh`, `tests/runtime-readonly.sh`) still work and remain
-the right tool for a tight edit loop (Tier A: one package or one spec). Use the
+useful when testing one package or browser spec. Use the
 runner when you want a known set of tiers with a single summary and guaranteed
 detail on disk.
 
@@ -61,7 +55,7 @@ expiry, fallback expansion, recovery, and completed-row-cap checks.
 | `compat` | `tests/compatibility/run.sh` (real SDK/CLI probes) | ~2–4 min |
 | `runtime` | `tests/runtime-readonly.sh` (read-only rootfs / caps / backup) | ~15 s |
 
-Default preset is `unit + vet + runtime`. Use `--all` for the full sweep.
+Default preset is `unit + vet + runtime`. Use `--all` for all tiers. Run the browser suite twice when validating browser changes to help catch intermittent failures.
 
 The compat tier's SDK and Hermes probe images are tagged by a content hash of
 their Dockerfile, requirements and probe script, so an unchanged probe is
@@ -154,5 +148,4 @@ run's full log is downloadable without re-running.
 - Never include provider credentials, client keys, session cookies, prompts,
   response bodies, or private deployment data in tests or logs. Detailed error
   logging stays disabled by default in tests.
-- Prefer the smallest tier that catches the regression (see AGENTS.md § "Test
-  tiers").
+- Choose the smallest test tier that covers the change. Use unit tests for Go logic, browser tests for dashboard behaviour, compatibility tests for client and provider protocol changes, and runtime tests for container and backup changes.

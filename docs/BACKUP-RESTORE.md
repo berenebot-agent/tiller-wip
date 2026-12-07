@@ -1,9 +1,8 @@
-# Backup and Restore Runbook
+# Backup & restore
 
-**Status:** Hosted-on-SQLite operational readiness
+Tiller stores its configuration in SQLite and takes scheduled database snapshots. This guide covers backups and recovery for self-hosted and hosted installations.
 
-This runbook covers the central-database snapshot, off-host copying, and the
-restore procedure. It is the operator-facing half of the reliability gate.
+For a recoverable installation, keep a copy of the core database, the matching master key, and your deployment configuration on a separate host or backup service. Include Activity history if you need it.
 
 ## What is backed up
 
@@ -17,8 +16,8 @@ rows carry `account_id` as historical attribution with no foreign key, so they
 survive account deletion.
 
 **Activity is excluded by default.** `request_logs` and `request_attempts` live in a
-separate SQLite file, `<data dir>/activity.db`. It is disposable telemetry with
-its own retention windows, so a core-only restore starts without
+separate SQLite file, `<data dir>/activity.db`. It is local request history with
+its own retention settings, so a core-only restore starts without
 historical Activity. It is account-scoped (`account_id` on both tables) and
 shared across accounts. If `activity.db` is lost, the service still starts and
 serves; Activity history is simply empty (and the admin UI reports Activity as
@@ -108,15 +107,10 @@ sharing the backup directory is never mistaken for this installation's rollback
 point. The name is deliberately outside the pruning prefix so ordinary short
 retention never removes it.
 
-## RPO / RTO
+## How much data could I lose?
 
-- **RPO (recovery point objective): 6 hours** with defaults — the maximum
-  control-plane data loss if the host is destroyed between snapshots. Lower it
-  by shortening `TILLER_BACKUP_INTERVAL`. (Activity is included only when opted in and remains best effort.)
-- **RTO (recovery time objective): ~15 minutes** for a single-node deployment —
-  provision the host, restore the snapshot (~1–2 min for a beta-scale DB), start
-  the Compose stack, verify health. Actual time depends on host provisioning and
-  image pull, not the database.
+- **Backup interval: 6 hours by default.** If the latest scheduled backup succeeds and is copied off-host, changes since that backup may be lost if the server fails. Shorten `TILLER_BACKUP_INTERVAL` if you need more frequent snapshots. Activity is included only when enabled and remains best effort.
+- **Recovery time:** A small single-node installation can often be restored in around 15 minutes once the backup and master key are available. Actual recovery time depends on host provisioning, image download and database size.
 
 ## Off-host copy (operator responsibility)
 
@@ -131,7 +125,7 @@ rsync -a /opt/tiller-router/data/backups/ backup-host:/srv/tiller-backups/
 restic -r s3:... backup /opt/tiller-router/data/backups
 
 # rclone
-rclone sync /opt/tiller-router/data/backups remote:tiller-backups
+rclone copy /opt/tiller-router/data/backups remote:tiller-backups
 ```
 
 Run the copy on a host cron/systemd timer at least as often as the snapshot
@@ -175,7 +169,7 @@ The `TestBackupExcludesActivityAndRestoresCore` unit test proves the core
 snapshot restores the control plane (including `account_audit_events`) and
 contains no Activity tables.
 
-## Rolling back the account-tenancy migration
+## Upgrading from older releases: migration 028
 
 The account-tenancy migration (028) is forward-only; there are no reverse
 migrations. Before it runs on an existing pre-SaaS database, Tiller writes a
@@ -185,7 +179,7 @@ upgrade if the snapshot cannot be created or verified. To downgrade to the
 previous Tiller release:
 
 1. Stop Tiller.
-2. Restore this installation's pre-SaaS snapshot as `router.db` (use the
+2. Restore this installation's pre-SaaS snapshot as `tiller-router.db` (use the
    snapshot whose `<install id>` matches this database):
    ```sh
    cp /opt/tiller-router/data/backups/pre-saas-migration-<install-id>-<ts>.db \
