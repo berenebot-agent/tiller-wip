@@ -216,6 +216,9 @@ type Server struct {
 	// window is derived from the cost of the recompute and is never shorter
 	// than this; see usageAggregateTTLFor.
 	usageCacheTTL time.Duration
+	// Local Activity storage snapshots and in-flight refreshes by account.
+	activityStorageMu sync.Mutex
+	activityStorage   map[string]*activityStorageCache
 	// sseKeepalive overrides the streaming keepalive interval. Zero uses the
 	// production default (sseKeepaliveInterval); tests set it short so the
 	// silence path is exercised without waiting.
