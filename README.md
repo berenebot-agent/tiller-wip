@@ -4,17 +4,9 @@
 
 <h1 align="center">Tiller Router</h1>
 
-<p align="center">
-  <strong>One endpoint. One key per client. Steer the models behind it.</strong>
-</p>
-
-<p align="center">
-  A lightweight, self-hosted LLM router with a control panel built for people who actually change models.
-</p>
-
 ---
 
-## What Tiller does
+## One endpoint. One key per client. Steer the models behind it.
 
 Switch models without reconfiguring your tools.
 
