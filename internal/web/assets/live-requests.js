@@ -197,7 +197,7 @@ export class LiveRequests {
     if (row.http_status) parts.push(`HTTP status: ${row.http_status}`);
     if (row.latency_ms) parts.push(`Latency: ${row.latency_ms} ms`);
     if (row.client_request_id) parts.push(`Request ID: ${row.client_request_id}`);
-    return `<div class="attempt-sequence">${this.activityErrorBox({ route, status, summary, hover, detail: { title: `${route} · ${status}`, body: parts.join('\n\n') } })}</div>`;
+    return this.activityErrorBox({ route, status, summary, hover, detail: { title: `${route} · ${status}`, body: parts.join('\n\n') } });
   }
 
   targetHTML(row) {
@@ -207,7 +207,9 @@ export class LiveRequests {
     const route = provider ? `${provider}/${model || ''}` : row.completed_at ? 'Unresolved' : 'Resolving…';
     const cls = row.state === 'success' ? 'attempt-success' : row.state === 'failed' ? 'attempt-failed' : 'attempt-neutral';
     const status = row.completed_at ? (row.http_status ? `HTTP ${row.http_status}` : row.state) : row.state === 'streaming' ? 'Streaming' : 'Running';
-    return `<div class="live-model-target"><div class="activity-attempt live-model-box ${cls}"><span class="attempt-route"><code class="model-id" title="${this.h(route)}">${this.h(route)}</code></span><span class="attempt-status">${this.h(status)}</span></div>${this.fallbackHTML(row)}</div>${this.targetErrorHTML(row, this.errorRouteLabel(provider, model, row.requested_model))}`;
+    const error = this.targetErrorHTML(row, this.errorRouteLabel(provider, model, row.requested_model));
+    const box = error || `<div class="activity-attempt live-model-box ${cls}"><span class="attempt-route"><code class="model-id" title="${this.h(route)}">${this.h(route)}</code></span><span class="attempt-status">${this.h(status)}</span></div>`;
+    return `<div class="live-model-target">${box}${this.fallbackHTML(row)}</div>`;
   }
 
   chainHTML(row) {
