@@ -2145,9 +2145,17 @@ async function loadClients() {
   const token = ++state.loadToken;
   const search = $('#client-search').value, group = $('#client-group-filter').value;
   // One request (one unit of the account's console budget) instead of five.
-  const view = await api(`/api/admin/clients-view?search=${encodeURIComponent(search || '')}&group=${encodeURIComponent(group || '')}`);
-  const result = view.client_keys, models = view.models, virtual = view.virtual_models, providers = view.providers, templates = view.templates;
+  let view = await api(`/api/admin/clients-view?search=${encodeURIComponent(search || '')}&group=${encodeURIComponent(group || '')}`);
   if (token !== state.loadToken) return;
+  // A group filter outlives its last client: once nothing matches, drop back
+  // to the unfiltered listing instead of showing "no clients" under a stale
+  // group (the group no longer exists in the account, so it can never match).
+  if (group && view.client_keys.data.length === 0) {
+    $('#client-group-filter').value = '';
+    view = await api(`/api/admin/clients-view?search=${encodeURIComponent(search || '')}&group=`);
+    if (token !== state.loadToken) return;
+  }
+  const result = view.client_keys, models = view.models, virtual = view.virtual_models, providers = view.providers, templates = view.templates;
   state.clients = result.data; state.models = models.data; state.virtualModels = virtual.data; state.providers = providers.data; state.templates = templates.data;
   renderClientGroupFilter();
   renderClients();
@@ -2156,9 +2164,12 @@ async function loadClients() {
 function renderClientGroupFilter() {
   const select = $('#client-group-filter');
   const current = select.value;
-  const groups = [...new Set(state.clients.map(c => c.group).filter(Boolean))].sort();
+  // The selected group stays listed even when the filtered listing is empty:
+  // it is the filter the operator chose, and loadClients drops back to the
+  // unfiltered view only when nothing matches the search term either.
+  const groups = [...new Set([...state.clients.map(c => c.group).filter(Boolean), current].filter(Boolean))].sort();
   select.innerHTML = '<option value="">All groups</option>' + groups.map(g => `<option value="${h(g)}">${h(g)}</option>`).join('');
-  select.value = groups.includes(current) ? current : '';
+  select.value = current || '';
 }
 function singleTargetOptions(client = null) {
   const providerEnabled = new Map(state.providers.map(item => [item.id, item.enabled]));
