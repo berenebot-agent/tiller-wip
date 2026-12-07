@@ -12,6 +12,7 @@ import (
 const (
 	codeStreamTimeLimit  = "stream_time_limit_exceeded"
 	codeAccountSuspended = "account_suspended"
+	codeShutdown         = "interrupted_shutdown"
 )
 
 var (
@@ -19,12 +20,20 @@ var (
 	errAccountSuspended = errors.New("account suspended")
 )
 
+// ErrInterruptedShutdown is the cancellation cause the process sets on the
+// HTTP base context when graceful shutdown gives up waiting for in-flight
+// requests. Requests it ends are recorded as interrupted_shutdown rather than
+// as client cancellations.
+var ErrInterruptedShutdown = errors.New("tiller is shutting down")
+
 // limitErrorDetail returns the HTTP status and client message for the errors
 // that end a request because of a Tiller limit rather than an upstream fault.
 func limitErrorDetail(code string) (status int, message string, ok bool) {
 	switch code {
 	case codeStreamTimeLimit:
 		return http.StatusGatewayTimeout, "This request exceeded the maximum time allowed for a single response. Try a shorter request or a faster model.", true
+	case codeShutdown:
+		return http.StatusServiceUnavailable, "Tiller is shutting down or restarting, so this response was interrupted. Retry the request.", true
 	case codeAccountSuspended:
 		return http.StatusForbidden, "This account has been suspended or is no longer active.", true
 	}

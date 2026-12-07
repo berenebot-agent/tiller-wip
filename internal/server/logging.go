@@ -368,7 +368,7 @@ func (s *Server) recordLastOutcome(row *logRow) {
 // ended the request rather than because the target misbehaved. The request
 // context error is captured on the attempt for exactly this distinction.
 func clientCausedFailure(attempt requestAttempt) bool {
-	if attempt.failureClass == "client_cancelled" || attempt.failureClass == "client_timeout" {
+	if attempt.failureClass == "client_cancelled" || attempt.failureClass == "client_timeout" || attempt.failureClass == codeShutdown {
 		return true
 	}
 	return attempt.clientCtxErr != ""

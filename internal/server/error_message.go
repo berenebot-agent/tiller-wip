@@ -9,7 +9,7 @@ import (
 
 func fixedUpstreamErrorMessage(class string) string {
 	switch class {
-	case codeStreamTimeLimit, codeAccountSuspended:
+	case codeStreamTimeLimit, codeAccountSuspended, codeShutdown:
 		_, msg, _ := limitErrorDetail(class)
 		return msg
 	case "upstream_timeout":

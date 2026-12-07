@@ -7,6 +7,11 @@ a stable `1.0`.
 
 ## [Unreleased]
 
+- Faster, bounded shutdown. In-flight requests get 3s to finish after SIGTERM;
+  long LLM streams are then interrupted and recorded in Activity as
+  `interrupted_shutdown` ("Interrupted by shutdown") instead of holding the
+  process for up to 15s. The Activity flush is capped at 3s, so the worst case
+  (~8s) fits Docker's default 10s stop timeout.
 - Opt-in pseudonymous installation telemetry through QuollCall (operated by HGO
   Labs). It is off until the installation administrator enables it from a
   non-blocking consent banner or Settings → Privacy & Telemetry (the platform

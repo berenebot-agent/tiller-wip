@@ -46,7 +46,7 @@ func (s *Server) recordRequestTelemetry(row *logRow, route resolvedRoute) {
 		return
 	}
 	succeeded := row.httpStatus >= 200 && row.httpStatus < 300 && row.errorText == nil
-	ended := !succeeded && row.errorText != nil && (*row.errorText == "client_cancelled" || *row.errorText == "client_timeout")
+	ended := !succeeded && row.errorText != nil && (*row.errorText == "client_cancelled" || *row.errorText == "client_timeout" || *row.errorText == codeShutdown)
 	attempts := 0
 	anySuccess := false
 	for _, a := range row.attempts {

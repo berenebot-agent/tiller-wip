@@ -2808,6 +2808,7 @@ const ERROR_CLASS_SUMMARIES = {
   database_error: 'Internal database error',
   provider_credentials_locked: 'Provider credentials locked',
   client_cancelled: 'Client cancelled',
+  interrupted_shutdown: 'Interrupted by shutdown',
   client_timeout: 'Client timed out',
   free_model_requires_keyless: 'Free model needs no key',
   free_tier_rejected: 'Free tier rejected',

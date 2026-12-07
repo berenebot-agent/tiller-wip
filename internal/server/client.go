@@ -2314,6 +2314,9 @@ func clientFailureClass(ctx context.Context, fallback string) string {
 		if errors.Is(cause, errAccountSuspended) {
 			return codeAccountSuspended
 		}
+		if errors.Is(cause, ErrInterruptedShutdown) {
+			return codeShutdown
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "client_timeout"
 		}

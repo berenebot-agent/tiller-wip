@@ -596,6 +596,8 @@ func failureMessage(class string, httpStatus int) string {
 		return "client timeout"
 	case "client_cancelled":
 		return "client cancelled"
+	case codeShutdown:
+		return "interrupted by shutdown"
 	default:
 		return class
 	}

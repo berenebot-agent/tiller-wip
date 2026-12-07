@@ -24,10 +24,10 @@ services:
       options:
         tag: tiller-router
 
-    # The app allows up to 15s to drain the HTTP server (which now also
-    # terminates live SSE streams) and flush the Activity writer. Docker's
-    # default stop timeout (10s) is shorter than that budget, so give the
-    # container enough time for a graceful SIGTERM-triggered shutdown.
+    # Graceful shutdown takes at most ~8s: in-flight requests get 3s to finish,
+    # are then interrupted (recorded as "interrupted by shutdown"), and the
+    # Activity writer gets 3s to flush. That fits Docker's default 10s stop
+    # timeout; the extra headroom here is only a safety margin.
     stop_grace_period: 30s
 
     environment:

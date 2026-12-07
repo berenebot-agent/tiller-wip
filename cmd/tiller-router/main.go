@@ -181,8 +181,12 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	runCtx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	app.StartBackground(runCtx)
+	// Every request context derives from baseCtx so shutdown can end requests
+	// that outlive the grace period (long LLM streams) with a recorded cause.
+	baseCtx, interruptRequests := context.WithCancelCause(context.Background())
+	defer interruptRequests(nil)
 	newHTTPServer := func(addr string, handler http.Handler) *http.Server {
-		return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 1 << 20}
+		return &http.Server{Addr: addr, Handler: handler, BaseContext: func(net.Listener) context.Context { return baseCtx }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 1 << 20}
 	}
 	httpServer := newHTTPServer(cfg.ListenAddr, app.Handler())
 	servers := []*http.Server{httpServer}
@@ -210,20 +214,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			return err
 		}
 	case <-runCtx.Done():
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stop()
-		// Attempt both shutdown steps even if the HTTP drain errors, so the
-		// Activity writer is always flushed (StopBackground) and the database is
-		// always closed. Return the first error after both are attempted.
-		var shutdownErr error
-		for _, srv := range servers {
-			if err := srv.Shutdown(shutdownCtx); err != nil && shutdownErr == nil {
-				shutdownErr = err
-			}
-		}
-		// A long stream can use the whole HTTP drain budget. The Activity flush
-		// needs its own, or it returns at once and the database closes under it.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownErr := shutdownServers(servers, interruptRequests, shutdownGrace, shutdownForce)
+		// The Activity flush needs its own budget, or it returns at once and
+		// the database closes under it.
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), activityFlushBudget)
 		defer stopCancel()
 		stopErr := app.StopBackground(stopCtx)
 		tm.Stop()
@@ -239,6 +233,43 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+// Shutdown budget: the worst case is shutdownGrace + shutdownForce +
+// activityFlushBudget (8s), inside Docker's default 10s stop timeout.
+const (
+	shutdownGrace       = 3 * time.Second // let in-flight requests finish
+	shutdownForce       = 2 * time.Second // after interrupting them, let handlers record and return
+	activityFlushBudget = 3 * time.Second
+)
+
+// shutdownServers drains the servers gracefully for grace. Requests still
+// running then (typically long LLM streams) are cancelled with
+// server.ErrInterruptedShutdown so they are recorded as interrupted by
+// shutdown; the servers get force longer to finish those handlers, after which
+// remaining connections are closed. It returns the first drain error.
+func shutdownServers(servers []*http.Server, interrupt context.CancelCauseFunc, grace, force time.Duration) error {
+	drain := func(timeout time.Duration) error {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var first error
+		for _, srv := range servers {
+			if err := srv.Shutdown(ctx); err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
+	}
+	err := drain(grace)
+	if err == nil {
+		return nil
+	}
+	interrupt(server.ErrInterruptedShutdown)
+	err = drain(force)
+	for _, srv := range servers {
+		_ = srv.Close()
+	}
+	return err
 }
 
 // prepareSecrets resolves the master key, encrypts any remaining plaintext
