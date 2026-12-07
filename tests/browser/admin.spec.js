@@ -1256,7 +1256,12 @@ test('virtual-model target combobox: unique upstream_model_id match auto-accepts
   await fixedInput.press('Control+A');
   await fixedInput.press('Delete');
   await expect(fixedHidden).toHaveValue('');
-  await fixedInput.fill(extraModelID);
+  // The dialog builds its options from the models loaded when it opened. Wait
+  // until the new model is actually offered before typing, so a slow or stale
+  // load fails here with a clear cause instead of as an unmatched exact value.
+  await expect(page.locator('.combobox-list li', { hasText: `${providerName} / ${extraModelID}` })).toHaveCount(1);
+  await expect(fixedInput).toBeFocused();
+  await fixedInput.pressSequentially(extraModelID);
   await expect(fixedHidden).toHaveValue(extra.id);
   await expect(fixedHidden).not.toHaveValue(preSelectedId);
 
@@ -1330,7 +1335,11 @@ test('virtual-model target combobox: ambiguous upstream_model_id match does not 
   await fixedInput.press('Control+A');
   await fixedInput.press('Delete');
   await expect(fixedHidden).toHaveValue('');
-  await fixedInput.fill(sharedModelID);
+  // Both providers' copies of the model must be on offer before typing, and
+  // the field must still hold focus; type as a user would, key by key.
+  await expect(page.locator('.combobox-list li', { hasText: `/ ${sharedModelID}` })).toHaveCount(2);
+  await expect(fixedInput).toBeFocused();
+  await fixedInput.pressSequentially(sharedModelID);
   await expect(fixedHidden).toHaveValue('');
 
   // The dropdown should show both provider choices so the operator can pick.
@@ -1591,7 +1600,15 @@ test('search fields suppress browser autofill and the / hotkey still focuses the
   await expect(page.locator('input[type="search"]')).toHaveCount(0);
 
   // The / hotkey used to select on type="search"; it must still reach the
-  // current view's search box now that no input carries that type.
+  // current view's search box now that no input carries that type. An empty
+  // Virtual Models page hides its search box, so seed a route instead of
+  // depending on what earlier tests left on this worker's router.
+  const csrf = await adminCsrf(page);
+  const provider = await seedProvider('hotkey-provider');
+  const models = (await (await page.request.get(`/api/admin/providers/${provider.id}/models`)).json()).data;
+  const group = await (await page.request.post('/api/admin/virtual-groups', { headers: { 'X-CSRF-Token': csrf }, data: { name: 'hotkey-vg' } })).json();
+  const route = await page.request.post('/api/admin/virtual-models', { headers: { 'X-CSRF-Token': csrf }, data: { group_id: group.id, name: 'coding', target_provider_id: provider.id, target_model_id: models.find(model => model.upstream_model_id === 'mock-model').id } });
+  expect(route.status()).toBe(201);
   await page.locator('[data-view="virtual"]').first().click();
   await expect(page.locator('#view-virtual')).toBeVisible();
   await page.locator('body').click({ position: { x: 5, y: 5 } });
