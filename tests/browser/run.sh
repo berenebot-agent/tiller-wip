@@ -45,7 +45,7 @@ auto_workers() {
 }
 
 workers=${TILLER_BROWSER_WORKERS:-${PLAYWRIGHT_WORKERS:-$(auto_workers)}}
-specs=(admin.spec.js live.spec.js capabilities.spec.js oauth-redirect.spec.js analytics.spec.js provider-usage.spec.js provider-history.spec.js google-link.spec.js passkey.spec.js api-tokens.spec.js templates.spec.js turnstile-gate.spec.js telemetry.spec.js)
+specs=(admin.spec.js virtual-targets.spec.js live.spec.js capabilities.spec.js oauth-redirect.spec.js analytics.spec.js provider-usage.spec.js provider-history.spec.js google-link.spec.js passkey.spec.js api-tokens.spec.js templates.spec.js turnstile-gate.spec.js telemetry.spec.js)
 if [ -n "${TILLER_BROWSER_SPECS:-}" ]; then
     read -r -a specs <<< "$TILLER_BROWSER_SPECS"
     workers=1
@@ -112,7 +112,7 @@ probe_port() {
 }
 
 stop_containers() {
-    containers=$(docker ps -aq --filter "name=$run_id-router-" --filter "name=$run_id-mock-")
+    containers=$(docker ps -aq --filter "name=$run_id-router-" --filter "name=$run_id-mock-" --filter "name=$run_id-playwright-")
     if [ -n "$containers" ]; then docker rm -f $containers >/dev/null 2>&1 || true; fi
 }
 
@@ -121,6 +121,7 @@ cleanup() {
     # Bound the content-tagged test images once our containers are gone; see
     # prune-test-images.sh (a dev-<hash> tag per source edit, ~3.7GB each).
     run_prune_test_images || true
+    [ -z "${pids_file:-}" ] || rm -f "$pids_file"
     # wrapper (tests/run.sh) manages the run dir lifecycle + pruning
     [ "${WRAPPED:-0}" -eq 1 ] && return 0
     rm -f "$ports_file"
@@ -143,7 +144,9 @@ cleanup() {
         fi
     fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 stop_containers
 
 # BuildKit is required for the RUN cache mounts in the test Dockerfiles.
@@ -316,7 +319,7 @@ if [ -n "$failed" ]; then
     echo "FAIL: never became ready:$failed" >&2
     exit 1
 fi
-phase_timing "all endpoints ready"
+phase_timing "parallel browser shards"
 
 echo "==> Running Playwright browser suite"
 # Run one Playwright shard per isolated router. Each process has a normal,
@@ -326,10 +329,32 @@ echo "==> Running Playwright browser suite"
 # container uses the same ".playwright-artifacts-0" name and Playwright wipes
 # its output dir on startup, so sharing one dir let a starting container delete
 # traces a sibling was still writing (ENOENT on .trace/.zip, then a timeout).
+run_playwright() {
+    local lane=$1
+    shift
+    local -a options=() reporter_options=()
+    while [ "$1" != -- ]; do
+        options+=("$1")
+        shift
+    done
+    shift
+    if [ "${TILLER_TEST_PROTOCOL:-0}" = 1 ]; then
+        local event_file="$run_dir/$lane.events"
+        : > "$event_file"
+        reporter_options=(-e "TILLER_TEST_EVENT_FILE=/run-events/$lane.events"
+            -v "$run_dir:/run-events:rw")
+    fi
+    local reporter="list"
+    [ "${TILLER_TEST_PROTOCOL:-0}" != 1 ] || reporter="/tests/reporter.js"
+    docker run --rm --network host --name "$run_id-playwright-$lane" \
+        "${reporter_options[@]}" "${options[@]}" "$BROWSER_IMAGE" \
+        npx playwright test --reporter="$reporter" "$@"
+}
+
 pids_file=$(mktemp)
 while read -r i router_port mock_port; do
     mkdir -p "$run_dir/playwright-results/worker-$i"
-    docker run --rm --network host \
+    run_playwright "worker-$i" \
         -e TILLER_BROWSER_BASE_URL="http://127.0.0.1:$router_port" \
         -e TILLER_BROWSER_MOCK_BASE_URL="http://127.0.0.1:$mock_port/v1" \
         -e PLAYWRIGHT_WORKERS=1 \
@@ -340,7 +365,7 @@ while read -r i router_port mock_port; do
         -v "$run_dir/fixturectl:/usr/local/bin/fixturectl:ro" \
         -v "$run_dir/worker-$i-data:/fixture-data:rw" \
         -v "$run_dir/playwright-results/worker-$i:/tests/test-results" \
-        "$BROWSER_IMAGE" npx playwright test "${specs[@]}" --shard="$((i + 1))/$workers" &
+        -- "${specs[@]}" --shard="$((i + 1))/$workers" &
     echo "$i $!" >> "$pids_file"
 done < "$ports_file"
 
@@ -355,7 +380,7 @@ fi
 
 if [ -z "${TILLER_BROWSER_SPECS:-}" ]; then
 mkdir -p "$run_dir/playwright-results/activity"
-docker run --rm --network host \
+run_playwright activity \
     -e TILLER_BROWSER_BASE_URL="http://127.0.0.1:$activity_router_port" \
     -e TILLER_BROWSER_MOCK_BASE_URL="http://127.0.0.1:$activity_mock_port/v1" \
     -e PLAYWRIGHT_WORKERS=1 \
@@ -366,7 +391,7 @@ docker run --rm --network host \
     -v "$run_dir/fixturectl:/usr/local/bin/fixturectl:ro" \
     -v "$run_dir/activity-data:/fixture-data:rw" \
     -v "$run_dir/playwright-results/activity:/tests/test-results" \
-    "$BROWSER_IMAGE" npx playwright test activity.spec.js activity-graph.spec.js live-requests.spec.js &
+    -- activity.spec.js activity-graph.spec.js live-requests.spec.js &
 activity_pid=$!
 fi
 
@@ -381,13 +406,13 @@ fi
 firstrun_status=0
 firstrun_lane() {
     mkdir -p "$run_dir/playwright-results/firstrun"
-    docker run --rm --network host \
+    run_playwright firstrun \
         -e TILLER_BROWSER_BASE_URL="http://127.0.0.1:$firstrun_router_port" \
         -e TILLER_BROWSER_MOCK_BASE_URL="http://127.0.0.1:$firstrun_mock_port/v1" \
         -e PLAYWRIGHT_WORKERS=1 \
         -e TILLER_BROWSER_FIRST_RUN=1 \
         -v "$run_dir/playwright-results/firstrun:/tests/test-results" \
-        "$BROWSER_IMAGE" npx playwright test first-run.spec.js
+        -- first-run.spec.js
 }
 
 playwright_status=0
@@ -411,8 +436,8 @@ else
     failing_shards+=("activity")
 fi
 fi
-phase_timing "parallel shards done"
 if [ -z "${TILLER_BROWSER_SPECS:-}" ]; then
+phase_timing "first-run lane"
 if firstrun_lane; then
     shard_rcs+=(0)
 else
@@ -421,6 +446,7 @@ else
     failing_shards+=("firstrun")
 fi
 fi
+phase_timing "browser suite complete"
 for rc in "${shard_rcs[@]}"; do
     [ "$rc" -gt "$playwright_status" ] && playwright_status=$rc
 done
@@ -473,4 +499,3 @@ if [ "$playwright_status" -ne 0 ]; then
     fi
     exit "$playwright_status"
 fi
-phase_timing "browser suite complete"

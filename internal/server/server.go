@@ -216,6 +216,9 @@ type Server struct {
 	// window is derived from the cost of the recompute and is never shorter
 	// than this; see usageAggregateTTLFor.
 	usageCacheTTL time.Duration
+	// Local Activity storage snapshots and in-flight refreshes by account.
+	activityStorageMu sync.Mutex
+	activityStorage   map[string]*activityStorageCache
 	// sseKeepalive overrides the streaming keepalive interval. Zero uses the
 	// production default (sseKeepaliveInterval); tests set it short so the
 	// silence path is exercised without waiting.
@@ -577,8 +580,8 @@ func (s *Server) StartBackground(ctx context.Context) {
 	if s.outbox != nil {
 		s.outbox.Start(ctx)
 	}
-	go s.startLogPruner(ctx)
 	s.startLogWriter(ctx)
+	go s.startLogPruner(ctx)
 	go s.startActivityMaintenance(ctx)
 	go s.startAuditMaintenance(ctx)
 	go s.startMaintenanceScheduler(ctx)
@@ -874,6 +877,7 @@ func (s *Server) Handler() http.Handler {
 	s.handleManage(mux, "PATCH /api/admin/virtual-groups/{id}", "virtual", auth.ScopeWrite, http.HandlerFunc(s.updateVirtualGroup))
 	s.handleManage(mux, "DELETE /api/admin/virtual-groups/{id}", "virtual", auth.ScopeDelete, http.HandlerFunc(s.deleteVirtualGroup))
 	s.handleManage(mux, "GET /api/admin/virtual-models", "virtual", auth.ScopeRead, http.HandlerFunc(s.listVirtualModels))
+	s.handleManage(mux, "GET /api/admin/virtual-target-options", "virtual", auth.ScopeRead, http.HandlerFunc(s.listVirtualTargetOptions))
 	s.handleManage(mux, "POST /api/admin/virtual-models", "virtual", auth.ScopeWrite, http.HandlerFunc(s.createVirtualModel))
 	s.handleManage(mux, "PATCH /api/admin/virtual-models/{id}", "virtual", auth.ScopeWrite, http.HandlerFunc(s.updateVirtualModel))
 	s.handleManage(mux, "DELETE /api/admin/virtual-models/{id}", "virtual", auth.ScopeDelete, http.HandlerFunc(s.deleteVirtualModel))

@@ -84,7 +84,7 @@ func (s *Scope) listMatrix(ctx context.Context, m permissionMatrix, ownerID stri
 	}
 	if len(virtualGroups) > 0 {
 		placeholders, args := permissionGroupArgs(ownerID, s.accountID, virtualGroups)
-		modelRows, err := s.q.QueryContext(ctx, `SELECT v.virtual_group_id,v.id,g.name||'/'||v.name,coalesce(x.enabled,0),EXISTS(SELECT 1 FROM virtual_model_targets t JOIN provider_models m2 ON m2.id=t.provider_model_id JOIN providers p2 ON p2.id=m2.provider_id WHERE t.virtual_model_id=v.id AND t.enabled=1 AND m2.available=1 AND p2.enabled=1) FROM virtual_models v JOIN virtual_provider_groups g ON g.id=v.virtual_group_id LEFT JOIN `+m.perms+` x ON x.`+m.ownerCol+`=? AND x.model_kind='virtual' AND x.model_id=v.id AND x.account_id=? WHERE v.virtual_group_id IN (`+placeholders+`) AND v.account_id=? AND g.account_id=? ORDER BY v.name`, args...)
+		modelRows, err := s.q.QueryContext(ctx, `SELECT v.virtual_group_id,v.id,g.name||'/'||v.name,coalesce(x.enabled,0),`+virtualHasAvailableTarget+` FROM virtual_models v JOIN virtual_provider_groups g ON g.id=v.virtual_group_id LEFT JOIN `+m.perms+` x ON x.`+m.ownerCol+`=? AND x.model_kind='virtual' AND x.model_id=v.id AND x.account_id=? WHERE v.virtual_group_id IN (`+placeholders+`) AND v.account_id=? AND g.account_id=? ORDER BY v.name`, args...)
 		if err != nil {
 			return nil, err
 		}

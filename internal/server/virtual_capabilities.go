@@ -33,6 +33,8 @@ type virtualTargetCapabilities struct {
 }
 
 type aggregatedVirtualCapabilities struct {
+	ProviderIDs              []string
+	Available                bool
 	ContextLength            *int64
 	MaxOutputTokens          *int64
 	SupportsTools            *bool
@@ -47,6 +49,7 @@ func aggregateVirtualCapabilities(targets []virtualTargetCapabilities) aggregate
 	if len(targets) == 0 {
 		return result
 	}
+	result.Available = true
 	var contextLength, maxOutputTokens int64
 	contextKnown, maxOutputKnown := true, true
 	for _, target := range targets {

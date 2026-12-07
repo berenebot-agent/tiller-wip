@@ -903,6 +903,7 @@ function buildIndexes(data) {
     });
     (v.targets || []).forEach((t, i) => {
       const key = t.provider_model_id;
+      if (!key) return;
       const existing = modelIndex.get(key);
       modelIndex.set(key, {
         provider: t.provider_name,

@@ -1529,6 +1529,8 @@ function toggleMobileCard(button) {
   $$('[data-mobile-model-toggle], [data-mobile-virtual-toggle]', button.closest('.mobile-card-list') || document).forEach(item => item.setAttribute('aria-expanded', 'false'));
   detail.hidden = !expanded;
   button.setAttribute('aria-expanded', String(expanded));
+  const picker = expanded && virtualID && $('[data-mobile-target-add]', detail);
+  if (picker) mountMobileVirtualAddPicker(picker, state.virtualModels.find(item => item.id === virtualID));
 }
 
 async function loadVirtual(search = $('#virtual-search').value) {
@@ -1537,8 +1539,35 @@ async function loadVirtual(search = $('#virtual-search').value) {
     api('/api/admin/virtual-groups?limit=200'), api(`/api/admin/virtual-models?limit=200&search=${encodeURIComponent(search || '')}`), api('/api/admin/providers?limit=200'), api('/api/admin/models?all=1')
   ]);
   if (token !== state.loadToken) return;
+  for (const [id, draft] of mobileVirtualDrafts) { if (!draft.dirty) mobileVirtualDrafts.delete(id); }
   state.groups = groups.data; state.virtualModels = virtualModels.data; state.providers = providersResult.data; state.models = modelsResult.data; renderVirtual(); deferUsage();
 }
+function virtualTargetID(target) {
+  return target?.target_virtual_model_id || target?.provider_model_id;
+}
+
+function virtualTargetName(target) {
+  return target.target_virtual_model_name || `${target.provider_name}/${target.upstream_model_id}`;
+}
+
+function virtualTargetPayload(id, enabled, virtual) {
+  return { [virtual ? 'target_virtual_model_id' : 'provider_model_id']: id, enabled };
+}
+
+function realTargetOptions() {
+  const providerEnabled = new Map(state.providers.map(provider => [provider.id, provider.enabled]));
+  return state.models.filter(item => item.available && providerEnabled.get(item.provider_id) !== false)
+    .map(item => ({ value: item.id, label: `${item.provider_name} / ${item.upstream_model_id}`, match: item.upstream_model_id, model: item }));
+}
+
+async function virtualTargetOptions(modelID = '') {
+  const { data } = await api(`/api/admin/virtual-target-options?model_id=${encodeURIComponent(modelID)}`);
+  return data.map(item => ({
+    value: item.id, label: `Virtual · ${item.canonical_model_id}`, match: item.canonical_model_id,
+    virtual: true, model: item, disabled: Boolean(item.blocked), cycle: item.blocked
+  }));
+}
+
 const RESOLUTION_STALE_MS = 24 * 3600 * 1000;
 const RESOLUTION_ICONS = {
   good: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg>',
@@ -1546,6 +1575,9 @@ const RESOLUTION_ICONS = {
   neutral: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="2.4" fill="currentColor"/></svg>'
 };
 function resolutionStatus(target) {
+  if (target.target_virtual_model_id) return target.available
+    ? ['neutral', 'Virtual target has an available upstream']
+    : ['bad', 'Virtual target has no available upstream'];
   const key = target.provider_model_id || target.target_model_id;
   const legacyKey = `${target.provider_name}/${target.upstream_model_id}`;
   const cooling = state.usage?.target_cooldown?.[key] || state.usage?.target_cooldown?.[legacyKey];
@@ -1598,7 +1630,7 @@ function renderVirtual() {
     const broken = models.filter(m => !m.available).length;
     const note = broken ? `${broken} broken target` : (models.length ? 'group' : 'empty group');
     const actions = grp ? `<button class="btn btn-small btn-secondary" data-group-edit="${h(grp.id)}">Edit</button><button class="btn btn-small btn-danger" data-group-delete="${h(grp.id)}">Delete</button>` : '';
-    return groupBanner('virtual', name, name, note, `${models.length} model${models.length === 1 ? '' : 's'}`, actions) + groupRows(models.map(model => { const targets = model.targets || []; const summary = targets.length ? `<div class="target-summary">${targets.map((target, index) => `<span class="meta-line" data-target-key="${h(target.provider_model_id || `${target.provider_name}/${target.upstream_model_id}`)}">${index + 1}. ${resolutionIndicator(target)}${h(target.provider_name)}/${h(target.upstream_model_id)}${target.enabled ? '' : ' (disabled)'}</span>`).join('')}</div>` : `<span class="meta-line" data-target-key="${h(model.target_provider_name || '')}/${h(model.target_upstream_model_id || '')}">${resolutionIndicator({provider_name:model.target_provider_name,upstream_model_id:model.target_upstream_model_id})}</span><code class="model-id">${h(model.target_provider_name || '')}/${h(model.target_upstream_model_id || '')}</code>`; return { attr: ` data-virtual-id="${h(model.id)}"`, html: `<td><div class="client-name-line"><span class="status-roundel${model.available ? '' : ' status-roundel-broken'}" role="img" aria-label="${h(model.available ? 'Routable' : 'Broken target')}" title="${h(model.available ? 'Routable' : 'Broken target')}"><span class="status-roundel-spin" aria-hidden="true"></span></span><strong>${h(model.canonical_model_id)}</strong></div><span class="meta-line">${h(model.routing_mode === 'ordered_fallback' ? 'Ordered fallback' : 'Fixed')}</span></td><td></td><td>${summary}</td><td>${tok(state.usage?.virtual_models?.[model.canonical_model_id]?.['1h'], state.usage?.virtual_cache?.[model.canonical_model_id]?.['1h'], '1h', state.usage?.virtual_cost?.[model.canonical_model_id]?.['1h'])}</td><td>${tok(state.usage?.virtual_models?.[model.canonical_model_id]?.['24h'], state.usage?.virtual_cache?.[model.canonical_model_id]?.['24h'], '24h', state.usage?.virtual_cost?.[model.canonical_model_id]?.['24h'])}</td><td>${tok(state.usage?.virtual_models?.[model.canonical_model_id]?.['7d'], state.usage?.virtual_cache?.[model.canonical_model_id]?.['7d'], '7d', state.usage?.virtual_cost?.[model.canonical_model_id]?.['7d'])}</td><td><div class="actions"><button class="btn btn-small btn-secondary" data-model-activity="${h(model.canonical_model_id)}">Activity</button><button class="btn btn-small btn-secondary" data-virtual-capabilities="${h(model.id)}">Capabilities</button><button class="btn btn-small btn-secondary" data-virtual-edit="${h(model.id)}">Settings</button><button class="btn btn-small btn-danger" data-virtual-delete="${h(model.id)}">Delete</button></div></td>` }; }), collapsed);
+    return groupBanner('virtual', name, name, note, `${models.length} model${models.length === 1 ? '' : 's'}`, actions) + groupRows(models.map(model => { const targets = model.targets || []; const summary = targets.length ? `<div class="target-summary">${targets.map((target, index) => `<span class="meta-line" data-target-key="${h(virtualTargetID(target) || virtualTargetName(target))}">${index + 1}. ${resolutionIndicator(target)}${h(virtualTargetName(target))}${target.enabled ? '' : ' (disabled)'}</span>`).join('')}</div>` : `<span class="meta-line" data-target-key="${h(model.target_provider_name || '')}/${h(model.target_upstream_model_id || '')}">${resolutionIndicator({provider_name:model.target_provider_name,upstream_model_id:model.target_upstream_model_id})}</span><code class="model-id">${h(model.target_provider_name || '')}/${h(model.target_upstream_model_id || '')}</code>`; return { attr: ` data-virtual-id="${h(model.id)}"`, html: `<td><div class="client-name-line"><span class="status-roundel${model.available ? '' : ' status-roundel-broken'}" role="img" aria-label="${h(model.available ? 'Routable' : 'Broken target')}" title="${h(model.available ? 'Routable' : 'Broken target')}"><span class="status-roundel-spin" aria-hidden="true"></span></span><strong>${h(model.canonical_model_id)}</strong></div><span class="meta-line">${h(model.routing_mode === 'ordered_fallback' ? 'Ordered fallback' : 'Fixed')}</span></td><td></td><td>${summary}</td><td>${tok(state.usage?.virtual_models?.[model.canonical_model_id]?.['1h'], state.usage?.virtual_cache?.[model.canonical_model_id]?.['1h'], '1h', state.usage?.virtual_cost?.[model.canonical_model_id]?.['1h'])}</td><td>${tok(state.usage?.virtual_models?.[model.canonical_model_id]?.['24h'], state.usage?.virtual_cache?.[model.canonical_model_id]?.['24h'], '24h', state.usage?.virtual_cost?.[model.canonical_model_id]?.['24h'])}</td><td>${tok(state.usage?.virtual_models?.[model.canonical_model_id]?.['7d'], state.usage?.virtual_cache?.[model.canonical_model_id]?.['7d'], '7d', state.usage?.virtual_cost?.[model.canonical_model_id]?.['7d'])}</td><td><div class="actions"><button class="btn btn-small btn-secondary" data-model-activity="${h(model.canonical_model_id)}">Activity</button><button class="btn btn-small btn-secondary" data-virtual-capabilities="${h(model.id)}">Capabilities</button><button class="btn btn-small btn-secondary" data-virtual-edit="${h(model.id)}">Settings</button><button class="btn btn-small btn-danger" data-virtual-delete="${h(model.id)}">Delete</button></div></td>` }; }), collapsed);
   }).join('');
    $('#virtual-body').innerHTML = html;
    $('#virtual-empty-mobile').hidden = state.virtualModels.length > 0 || (!searching && state.groups.length > 0);
@@ -1626,7 +1658,7 @@ function renderVirtual() {
     $$('[data-mobile-target-toggle]').forEach(input => input.onchange = () => toggleMobileVirtualTarget(input.dataset.mobileTargetToggle, Number(input.dataset.mobileTargetIndex), input.checked));
     $$('[data-mobile-target-apply]').forEach(button => button.onclick = () => applyMobileVirtualTargets(button.dataset.mobileTargetApply));
     $$('[data-mobile-target-discard]').forEach(button => button.onclick = () => discardMobileVirtualTargets(button.dataset.mobileTargetDiscard));
-    $$('[data-mobile-target-add]').forEach(box => mountMobileVirtualAddPicker(box, state.virtualModels.find(item => item.id === box.dataset.mobileTargetAdd)));
+    $$('[data-mobile-target-add]').filter(box => !box.closest('.mobile-card-detail').hidden).forEach(box => mountMobileVirtualAddPicker(box, state.virtualModels.find(item => item.id === box.dataset.mobileTargetAdd)));
    $$('[data-mobile-group-edit]').forEach(button => button.onclick = () => openVirtualGroup(state.groups.find(item => item.id === button.dataset.mobileGroupEdit)));
    $$('[data-mobile-group-delete]').forEach(button => button.onclick = () => deleteVirtualGroup(button.dataset.mobileGroupDelete));
 }
@@ -1638,7 +1670,7 @@ function virtualModelCard(model) {
   const ordered = model.routing_mode === 'ordered_fallback';
   const draft = mobileVirtualDraftState(model.id);
   const expanded = mobileVirtualExpanded.has(model.id);
-  const targetRows = targets.length ? targets.map((target, index) => `<li class="mobile-target-row"><span class="target-index">${String(index + 1).padStart(2, '0')}</span>${resolutionIndicator(target)}<span class="mobile-target-name">${h(target.provider_name)}/${h(target.upstream_model_id)}</span>${ordered ? `<label class="mobile-target-toggle"><span>Use</span><input type="checkbox" class="switch" data-mobile-target-toggle="${h(model.id)}" data-mobile-target-index="${index}" ${target.enabled ? 'checked' : ''} aria-label="Use target ${index + 1}"></label><span class="mobile-target-actions"><button type="button" data-mobile-target-up="${h(model.id)}" data-mobile-target-index="${index}" ${index === 0 ? 'disabled' : ''} aria-label="Move target ${index + 1} up">${ICON.up}</button><button type="button" data-mobile-target-down="${h(model.id)}" data-mobile-target-index="${index}" ${index === targets.length - 1 ? 'disabled' : ''} aria-label="Move target ${index + 1} down">${ICON.down}</button><button type="button" data-mobile-target-remove="${h(model.id)}" data-mobile-target-index="${index}" ${targets.length <= 1 ? 'disabled' : ''} aria-label="Remove target ${index + 1}">${ICON.close}</button></span>` : ''}${target.enabled ? '' : '<small>disabled</small>'}</li>`).join('') : `<li><span class="target-index">01</span><span>No target configured</span></li>`;
+  const targetRows = targets.length ? targets.map((target, index) => `<li class="mobile-target-row"><span class="target-index">${String(index + 1).padStart(2, '0')}</span>${resolutionIndicator(target)}<span class="mobile-target-name">${h(virtualTargetName(target))}</span>${ordered ? `<label class="mobile-target-toggle"><span>Use</span><input type="checkbox" class="switch" data-mobile-target-toggle="${h(model.id)}" data-mobile-target-index="${index}" ${target.enabled ? 'checked' : ''} aria-label="Use target ${index + 1}"></label><span class="mobile-target-actions"><button type="button" data-mobile-target-up="${h(model.id)}" data-mobile-target-index="${index}" ${index === 0 ? 'disabled' : ''} aria-label="Move target ${index + 1} up">${ICON.up}</button><button type="button" data-mobile-target-down="${h(model.id)}" data-mobile-target-index="${index}" ${index === targets.length - 1 ? 'disabled' : ''} aria-label="Move target ${index + 1} down">${ICON.down}</button><button type="button" data-mobile-target-remove="${h(model.id)}" data-mobile-target-index="${index}" ${targets.length <= 1 ? 'disabled' : ''} aria-label="Remove target ${index + 1}">${ICON.close}</button></span>` : ''}${target.enabled ? '' : '<small>disabled</small>'}</li>`).join('') : `<li><span class="target-index">01</span><span>No target configured</span></li>`;
   const addModelControl = ordered ? `<label class="mobile-target-add-wrap"><span>Add model</span><div class="combobox mobile-target-add-combobox" data-mobile-target-add="${h(model.id)}"><input type="text" autocomplete="off" placeholder="Search available model…" aria-label="Add model to fallback queue"><input type="hidden"></div></label>` : '';
   return `<article class="mobile-card virtual-model-card" data-mobile-card="${h(model.id)}">
     <button class="mobile-card-head mobile-card-toggle" data-mobile-virtual-toggle="${h(model.id)}" aria-expanded="${expanded}" aria-controls="mobile-virtual-detail-${h(model.id)}"><span class="status-roundel${model.available ? '' : ' status-roundel-broken'}" role="img" aria-label="${h(statusLabel)}"></span><span class="mobile-card-heading"><strong>${h(model.canonical_model_id)}</strong><small>${h(model.routing_mode === 'ordered_fallback' ? 'Ordered fallback' : 'Fixed route')}</small></span><span class="virtual-routable-count">${routable} routable</span><span class="mobile-card-chevron" aria-hidden="true"></span></button>
@@ -1658,21 +1690,23 @@ function mobileVirtualDraftState(modelID) {
   return mobileVirtualDrafts.get(modelID);
 }
 
-function mobileVirtualAddOptions(model, targets) {
-  const providerEnabled = new Map(state.providers.map(provider => [provider.id, provider.enabled]));
-  const used = new Set(targets.map(target => target.provider_model_id));
-  return state.models
-    .filter(item => item.available && providerEnabled.get(item.provider_id) !== false && !used.has(item.id))
-    .sort((a, b) => `${a.provider_name}/${a.upstream_model_id}`.localeCompare(`${b.provider_name}/${b.upstream_model_id}`))
-    .map(item => ({ id: item.id, label: `${item.provider_name} / ${item.upstream_model_id}` }));
-}
-
-function mountMobileVirtualAddPicker(root, model) {
-  if (!model) return;
+async function mountMobileVirtualAddPicker(root, model) {
+  if (!model || root.dataset.mounted) return;
+  root.dataset.mounted = 'true';
   const input = $('input[type="text"]', root);
   const hidden = $('input[type="hidden"]', root);
-  const options = mobileVirtualAddOptions(model, mobileVirtualTargets(model)).map(option => ({ value: option.id, label: option.label, match: option.label }));
-  combobox({ input, hidden, options, placeholder: 'Search available model…', onSelect: option => addMobileVirtualTarget(model.id, option.value), minWidth: 260 });
+  const used = new Set(mobileVirtualTargets(model).map(virtualTargetID));
+  const options = realTargetOptions().filter(option => !used.has(option.value)).sort((a, b) => a.label.localeCompare(b.label));
+  const picker = combobox({
+    input, hidden, options, placeholder: 'Search available model…', minWidth: 260,
+    onSelect: option => addMobileVirtualTarget(model.id, option)
+  });
+  try {
+    const nested = await virtualTargetOptions(model.id);
+    picker.setOptions([...options, ...nested.filter(option => !used.has(option.value))], true);
+  } catch (error) {
+    if (root.isConnected) flash(errorMessage(error, 'Could not load virtual targets.'), 'error');
+  }
 }
 
 function markMobileVirtualDraftDirty(modelID) {
@@ -1682,9 +1716,9 @@ function markMobileVirtualDraftDirty(modelID) {
   renderVirtual();
 }
 
-function addMobileVirtualTarget(modelID, providerModelID) {
+function addMobileVirtualTarget(modelID, option) {
   const model = state.virtualModels.find(item => item.id === modelID);
-  const targetModel = state.models.find(item => item.id === providerModelID);
+  const targetModel = option.model;
   if (!model || model.routing_mode !== 'ordered_fallback' || !targetModel) return;
   const targets = mobileVirtualTargets(model);
   if (targets.length >= 16) {
@@ -1692,16 +1726,16 @@ function addMobileVirtualTarget(modelID, providerModelID) {
     renderVirtual();
     return;
   }
-  if (targets.some(target => target.provider_model_id === providerModelID)) {
+  if (targets.some(target => virtualTargetID(target) === option.value)) {
     flash('That model is already in the fallback chain.', 'info');
     renderVirtual();
     return;
   }
   targets.push({
-    provider_model_id: targetModel.id,
+    ...virtualTargetPayload(option.value, true, option.virtual),
+    target_virtual_model_name: option.virtual ? targetModel.canonical_model_id : undefined,
     provider_name: targetModel.provider_name,
     upstream_model_id: targetModel.upstream_model_id,
-    enabled: true,
     available: targetModel.available,
   });
   mobileVirtualExpanded.add(modelID);
@@ -1716,7 +1750,7 @@ async function persistMobileVirtualTargets(modelID, targets) {
   try {
     await api(`/api/admin/virtual-models/${modelID}`, {
       method: 'PATCH',
-      body: JSON.stringify({ targets: targets.map(target => ({ provider_model_id: target.provider_model_id, enabled: target.enabled !== false })) })
+      body: JSON.stringify({ targets: targets.map(target => virtualTargetPayload(virtualTargetID(target), target.enabled !== false, Boolean(target.target_virtual_model_id))) })
     });
     flash('Fallback targets updated. New requests use the new order immediately.');
     mobileVirtualDrafts.delete(modelID);
@@ -1881,15 +1915,12 @@ async function refreshProviderCatalogues(providerIDs) {
 }
 function openCapabilities(model) {
   const targets = model.targets || [];
-  const usable = targets.filter(target => target.enabled && target.available);
-  const contexts = usable.map(target => target.context_length).filter(value => value > 0);
-  const outputs = usable.map(target => target.max_output_tokens).filter(value => value > 0);
-  const effectiveContext = contexts.length ? Math.min(...contexts) : null;
-  const effectiveOutput = outputs.length ? Math.min(...outputs) : null;
+  const effectiveContext = model.context_length;
+  const effectiveOutput = model.max_output_tokens;
   $('#capabilities-title').textContent = `${model.canonical_model_id} capabilities`;
   $('#refresh-capabilities').dataset.kind = 'virtual';
   $('#refresh-capabilities').dataset.modelId = model.id;
-  $('#capabilities-content').innerHTML = `<section class="capability-effective"><p class="section-label">Aggregate advertised to clients (Hermes + /v1)</p><div class="capability-grid"><div><small>Context window</small><strong>${capabilityNumber(effectiveContext)}</strong></div><div><small>Max output</small><strong>${capabilityNumber(effectiveOutput)}</strong></div></div><div class="capability-flags">${capFlags(model)}</div>${reasoningCapabilities(model.reasoning_capabilities)}<p class="capability-note">An individual fallback target may use its provider default when it does not support a selector from the aggregate.</p></section><section class="capability-targets"><p class="section-label">Fallback targets</p>${targets.length ? targets.map((target, index) => `<article class="capability-target"><div class="capability-target-head"><div><strong>${String(index + 1).padStart(2, '0')} · ${h(target.provider_name)}/${h(target.upstream_model_id)}</strong><span class="meta-line">${target.native_protocol ? h(target.native_protocol) : 'Provider default'} · ${target.enabled && target.available ? 'eligible' : h(target.warning || 'not eligible')}</span></div><div class="capability-values"><span><small>Context</small><b>${capabilityNumber(target.context_length)}</b></span><span><small>Output</small><b>${capabilityNumber(target.max_output_tokens)}</b></span></div></div><div class="capability-flags">${capFlags(target)}</div>${reasoningCapabilities(target.reasoning_capabilities)}</article>`).join('') : '<p class="meta-line">No targets configured.</p>'}</section><p class="form-error" id="capabilities-refresh-error" role="alert"></p>`;
+  $('#capabilities-content').innerHTML = `<section class="capability-effective"><p class="section-label">Aggregate advertised to clients (Hermes + /v1)</p><div class="capability-grid"><div><small>Context window</small><strong>${capabilityNumber(effectiveContext)}</strong></div><div><small>Max output</small><strong>${capabilityNumber(effectiveOutput)}</strong></div></div><div class="capability-flags">${capFlags(model)}</div>${reasoningCapabilities(model.reasoning_capabilities)}<p class="capability-note">An individual fallback target may use its provider default when it does not support a selector from the aggregate.</p></section><section class="capability-targets"><p class="section-label">Fallback targets</p>${targets.length ? targets.map((target, index) => `<article class="capability-target"><div class="capability-target-head"><div><strong>${String(index + 1).padStart(2, '0')} · ${h(virtualTargetName(target))}</strong><span class="meta-line">${target.target_virtual_model_id ? 'Virtual model' : target.native_protocol ? h(target.native_protocol) : 'Provider default'} · ${target.enabled && target.available ? 'eligible' : h(target.warning || 'not eligible')}</span></div><div class="capability-values"><span><small>Context</small><b>${capabilityNumber(target.context_length)}</b></span><span><small>Output</small><b>${capabilityNumber(target.max_output_tokens)}</b></span></div></div><div class="capability-flags">${capFlags(target)}</div>${reasoningCapabilities(target.reasoning_capabilities)}</article>`).join('') : '<p class="meta-line">No targets configured.</p>'}</section><p class="form-error" id="capabilities-refresh-error" role="alert"></p>`;
   $('#capabilities-dialog').showModal();
 }
 function openRealModelCapabilities(model) {
@@ -1917,7 +1948,7 @@ $('#refresh-capabilities').onclick = async () => {
     } else {
       const model = state.virtualModels.find(item => item.id === modelId);
       if (!model) return;
-      await refreshProviderCatalogues((model.targets || []).map(target => target.provider_id));
+      await refreshProviderCatalogues((model.targets || []).flatMap(target => target.target_virtual_provider_ids || [target.provider_id]));
       await loadVirtual();
       $('#capabilities-dialog').close();
       openCapabilities(state.virtualModels.find(item => item.id === model.id) || model);
@@ -1977,7 +2008,7 @@ function combobox({ input, hidden, options, placeholder, onSelect, onEnter, minW
   const render = (showAll = false) => {
     const term = showAll ? '' : input.value.trim().toLowerCase();
     items = options.filter(opt => !term || opt.label.toLowerCase().includes(term));
-    list.innerHTML = items.map((opt, i) => `<li role="option" data-i="${i}" ${i === active ? 'aria-selected="true"' : ''} ${opt.disabled ? 'aria-disabled="true"' : ''}>${h(opt.label)}${opt.muted ? '<small> — retired</small>' : ''}${opt.disabled ? '<small> — unavailable</small>' : ''}</li>`).join('');
+    list.innerHTML = items.map((opt, i) => `<li role="option" data-i="${i}" ${i === active ? 'aria-selected="true"' : ''} ${opt.disabled ? 'aria-disabled="true"' : ''} ${opt.cycle ? 'class="combobox-cycle"' : ''}>${h(opt.label)}${opt.muted ? '<small> — retired</small>' : ''}${opt.cycle ? `<small>Would create a loop · ${h(opt.cycle)}</small>` : opt.disabled ? '<small> — unavailable</small>' : ''}</li>`).join('');
     positionComboboxList(list, input, minWidth);
     list.hidden = !items.length; open = !list.hidden; input.setAttribute('aria-expanded', String(open));
     if (active >= items.length) active = items.length - 1;
@@ -2008,33 +2039,123 @@ function combobox({ input, hidden, options, placeholder, onSelect, onEnter, minW
   });
   list.addEventListener('mousedown', event => { event.preventDefault(); const li = event.target.closest('li[data-i]'); if (li) select(Number(li.dataset.i)); });
   input.addEventListener('blur', () => setTimeout(close, 120));
-  return { setOptions: next => { options = next; items = options; if (hidden.value && !options.some(o => o.value === hidden.value)) { hidden.value = ''; input.value = ''; } active = -1; close(); }, select };
+  return { setOptions: (next, keepOpen = false) => { options = next; items = options; if (hidden.value && !options.some(o => o.value === hidden.value)) { hidden.value = ''; input.value = ''; } active = -1; if (keepOpen && (open || (document.activeElement === input && input.value))) render(); else close(); }, select };
 }
 function virtualModelFields(model) {
   const groupOptions = state.groups.map(group => `<option value="${h(group.id)}" ${model?.group_id === group.id ? 'selected' : ''}>${h(group.name)}</option>`).join('');
   const groupField = state.groups.length ? `<label>Virtual group <select name="group_id" ${model ? 'disabled' : ''} required>${groupOptions}</select></label>` : `<label>New virtual group <input autocomplete="off" name="group_name" value="${h(model?.group_name || 'virtual')}" pattern="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?" placeholder="virtual" required><small>No group exists yet; this creates one.</small></label>`;
   return `<div class="row">${groupField}<label>Virtual model name <input autocomplete="off" name="name" value="${h(model?.name || '')}" placeholder="coding" required><small>Stable client-facing identity.</small></label></div><label>Routing mode <select name="routing_mode"><option value="fixed" ${model?.routing_mode !== 'ordered_fallback' ? 'selected' : ''}>Fixed</option><option value="ordered_fallback" ${model?.routing_mode === 'ordered_fallback' ? 'selected' : ''}>Ordered fallback</option></select></label><small class="fallback-hint" data-fallback-hint hidden>Targets run from top to bottom. Turn a target off to skip it, or use the arrows to change its priority.</small><div class="routing-targets" data-fixed-target></div><div class="routing-targets" data-fallback-targets hidden></div><button class="btn btn-small btn-secondary target-add" type="button" data-target-add hidden>+ Add target</button>${model ? '<label class="confirm-check" data-confirm-wrap hidden><input name="confirm" type="checkbox"> <span>Confirm if changing the virtual model name; this is a breaking client-facing rename.</span></label>' : ''}`;
 }
-function openVirtualModel(model = null, onSaved = null) { if (!model && capReached('virtual_models')) { flash(capNotice('virtual_models'), 'error'); return; } if (!state.models.length) { flash('Discover at least one real model before creating a virtual route.', 'info'); return; } let availableOptions = []; const dialog = $('#form-dialog'); if (model) { dialog.classList.add('virtual-settings-dialog'); dialog.addEventListener('close', () => dialog.classList.remove('virtual-settings-dialog'), { once: true }); } openEntity({ eyebrow: model ? 'ROUTING POLICY' : 'NEW STABLE IDENTITY', title: model ? `Edit ${model.canonical_model_id}` : 'Create virtual model', fields: virtualModelFields(model), submit: model ? 'Apply' : 'Create route', onMount: form => {
+async function openVirtualModel(model = null, onSaved = null) {
+  if (!model && capReached('virtual_models')) { flash(capNotice('virtual_models'), 'error'); return; }
+  let options;
+  try {
+    options = [...realTargetOptions(), ...await virtualTargetOptions(model?.id)];
+  } catch (error) {
+    flash(errorMessage(error, 'Could not load virtual targets.'), 'error');
+    return;
+  }
+  if (!model && !options.length) {
+    flash('Discover at least one real model before creating a virtual route.', 'info');
+    return;
+  }
+  const dialog = $('#form-dialog');
+  if (model) {
+    dialog.classList.add('virtual-settings-dialog');
+    dialog.addEventListener('close', () => dialog.classList.remove('virtual-settings-dialog'), { once: true });
+  }
+  openEntity({ eyebrow: model ? 'ROUTING POLICY' : 'NEW STABLE IDENTITY', title: model ? `Edit ${model.canonical_model_id}` : 'Create virtual model', fields: virtualModelFields(model), submit: model ? 'Apply' : 'Create route', onMount: form => {
   const fixed = $('[data-fixed-target]', form), fallback = $('[data-fallback-targets]', form), mode = $('[name="routing_mode"]', form), addButton = $('[data-target-add]', form), hint = $('[data-fallback-hint]', form);
-  const providerEnabled = new Map(state.providers.map(item => [item.id, item.enabled]));
-  const options = state.models.filter(item => item.available && providerEnabled.get(item.provider_id) !== false).map(item => ({ value:item.id, label:`${item.provider_name} / ${item.upstream_model_id}`, match:item.upstream_model_id })); availableOptions = options;
-  const targets = model?.targets?.length ? model.targets : [{provider_model_id:model?.target_model_id,enabled:true}];
-  const makePicker = (target, row = null) => { const box = document.createElement('div'); box.className='combobox'; box.innerHTML='<input type="text" autocomplete="off" placeholder="Type a provider or model name…"><input type="hidden" name="target_model" required>'; const input=$('input[type="text"]',box), hidden=$('input[type="hidden"]',box); const pickerOptions=[...options]; const stale=target?.provider_model_id && !options.some(item=>item.value===target.provider_model_id); if(stale){ const label=target?.provider_name&&target?.upstream_model_id?`${target.provider_name} / ${target.upstream_model_id}`:target.provider_model_id; pickerOptions.unshift({value:target.provider_model_id,label:`Unavailable · ${label}`,disabled:true}); } const picker=combobox({ input, hidden, options:pickerOptions, placeholder:'Type a provider or model name…' }); picker.setOptions(pickerOptions); const found=options.find(item=>item.value===target?.provider_model_id); if(found) picker.select(options.indexOf(found)); else if(stale){ hidden.value=target.provider_model_id; input.value=pickerOptions[0].label; } else if(!target?.provider_model_id && options.length){ picker.select(0); } const original=target?.provider_model_id||null; input.addEventListener('focus',()=>{ if(input.value||hidden.value){ input.value=''; hidden.value=''; } }); input.addEventListener('blur',()=>{ if(hidden.value) return; if(original){ const idx=options.findIndex(item=>item.value===original); if(idx>=0) picker.select(idx); else { hidden.value=original; input.value=pickerOptions[0].label; } } }); const wrap=document.createElement('div'); wrap.className='combobox-wrap'; wrap.append(box); if(stale){ const err=document.createElement('small'); err.className='target-error'; err.textContent='Remove or replace unavailable model'; wrap.append(err); } return wrap; };
+  const targets = model?.targets?.length ? model.targets : [{ provider_model_id: model?.target_model_id, enabled: true }];
+  const makePicker = target => {
+    const box = document.createElement('div');
+    box.className = 'combobox';
+    box.innerHTML = '<input type="text" autocomplete="off" aria-label="Target model"><input type="hidden" name="target_model" required>';
+    const input = $('input[type="text"]', box);
+    const hidden = $('input[type="hidden"]', box);
+    const original = virtualTargetID(target);
+    const stale = original && !options.some(option => option.value === original);
+    const pickerOptions = stale
+      ? [{ value: original, label: `Unavailable · ${virtualTargetName(target)}`, disabled: true }, ...options]
+      : options;
+    const picker = combobox({ input, hidden, options: pickerOptions, placeholder: 'Search real or virtual models…' });
+    picker.setOptions(pickerOptions);
+    const restore = () => {
+      if (stale) {
+        hidden.value = original;
+        input.value = pickerOptions[0].label;
+      } else {
+        picker.select(original
+          ? options.findIndex(option => option.value === original)
+          : options.findIndex(option => !option.disabled));
+      }
+    };
+    restore();
+    input.addEventListener('focus', () => { input.value = ''; hidden.value = ''; });
+    input.addEventListener('blur', () => { if (!hidden.value && original) restore(); });
+    const wrap = document.createElement('div');
+    wrap.className = 'combobox-wrap';
+    wrap.append(box);
+    if (stale) {
+      const error = document.createElement('small');
+      error.className = 'target-error';
+      error.textContent = 'Remove or replace unavailable model';
+      wrap.append(error);
+    }
+    return wrap;
+  };
   const updateControls = () => { const rows=$$('.target-row',fallback); rows.forEach((row,index)=>{ $('.target-index',row).textContent=String(index+1).padStart(2,'0'); $('[data-target-up]',row).disabled=index===0; $('[data-target-down]',row).disabled=index===rows.length-1; }); };
    const addFallback = (target = {}) => { const row=document.createElement('div'); row.className='target-row'; const enableLabel=document.createElement('label'); enableLabel.className='target-enable'; enableLabel.title='Enable this target during fallback'; enableLabel.innerHTML='<span class="target-toggle-copy">Use</span>'; const enable=document.createElement('input'); enable.type='checkbox'; enable.className='switch'; enable.checked=target.enabled!==false; enable.setAttribute('aria-label','Enable target'); enableLabel.append(enable); row.append(Object.assign(document.createElement('span'),{className:'target-index'}),makePicker(target),enableLabel); const actions=document.createElement('div'); actions.className='target-actions'; actions.innerHTML='<button type="button" data-target-up title="Move target up" aria-label="Move target up"><span class="target-action-glyph">'+ICON.up+'</span><span class="target-action-text">Up</span></button><button type="button" data-target-down title="Move target down" aria-label="Move target down"><span class="target-action-glyph">'+ICON.down+'</span><span class="target-action-text">Down</span></button><button type="button" data-target-remove title="Remove target" aria-label="Remove target"><span class="target-action-glyph">'+ICON.close+'</span><span class="target-action-text">Remove</span></button>'; $('[data-target-up]',actions).onclick=()=>{ const previous=row.previousElementSibling; if(previous) { fallback.insertBefore(row,previous); updateControls(); } }; $('[data-target-down]',actions).onclick=()=>{ const next=row.nextElementSibling; if(next) { fallback.insertBefore(next,row); updateControls(); } }; $('[data-target-remove]',actions).onclick=()=>{ if($$('.target-row',fallback).length>1) { row.remove(); updateControls(); } }; row.append(actions); fallback.append(row); updateControls(); };
    fixed.append(makePicker(targets[0])); targets.forEach(addFallback); const syncMode=()=>{ const ordered=mode.value==='ordered_fallback'; fixed.hidden=ordered; fallback.hidden=!ordered; addButton.hidden=!ordered; hint.hidden=!ordered; }; mode.onchange=syncMode; syncMode(); addButton.onclick=()=>{ if($$('.target-row',fallback).length<16) addFallback(); else flash('The admin UI supports up to 16 targets.', 'info'); };
   const nameInput = $('[name="name"]', form); if (model) { const wrap = $('[data-confirm-wrap]', form); const sync = () => { wrap.hidden = nameInput.value === model.name; if (wrap.hidden) { const cb = $('[name="confirm"]', form); if (cb) cb.checked = false; } }; nameInput.addEventListener('input', sync); sync(); }
-  }, onSubmit: async form => { const values = new FormData(form); const ordered=values.get('routing_mode')==='ordered_fallback'; const rows=ordered ? $$('.target-row',form) : [ $('[data-fixed-target]',form) ];   const targets=rows.map(row=>({provider_model_id:$('[name="target_model"]',row).value,enabled:ordered ? !!row.querySelector('.target-enable input')?.checked : true})); if(targets.some(target=>!target.provider_model_id)) throw new Error('Choose a target model.'); if(targets.some(target=>target.provider_model_id && !availableOptions.some(o=>o.value===target.provider_model_id))) throw new Error('Replace the unavailable target model before saving.'); const payload = { name: values.get('name'), routing_mode: values.get('routing_mode'), targets }; if (model) { if(!ordered) payload.fixed_target_id=targets[0].provider_model_id; payload.confirm_breaking_change = values.get('confirm') === 'on'; await api(`/api/admin/virtual-models/${model.id}`, { method: 'PATCH', body: JSON.stringify(payload) }); $('#form-dialog').close(); flash('Virtual routing updated. New requests use the new target immediately.'); } else { const groupID = values.get('group_id'); if (groupID) payload.group_id = groupID; else payload.group_name = values.get('group_name'); await api('/api/admin/virtual-models', { method: 'POST', body: JSON.stringify(payload) }); loadPlanSnapshot(true); $('#form-dialog').close(); flash('Virtual route created.'); } await loadVirtual(); await loadClients(); if (onSaved) await onSaved(payload.name); } }); }
+  }, onSubmit: async form => {
+    const values = new FormData(form);
+    const ordered = values.get('routing_mode') === 'ordered_fallback';
+    const rows = ordered ? $$('.target-row', form) : [$('[data-fixed-target]', form)];
+    const selected = rows.map(row => $('[name="target_model"]', row).value);
+    if (selected.some(id => !id)) throw new Error('Choose a target model.');
+    const chosen = selected.map(id => options.find(option => option.value === id && !option.disabled));
+    if (chosen.some(option => !option)) throw new Error('Replace the unavailable target model before saving.');
+    const targets = chosen.map((option, index) => virtualTargetPayload(
+      option.value, !ordered || $('.target-enable input', rows[index]).checked, option.virtual
+    ));
+    const payload = { name: values.get('name'), routing_mode: values.get('routing_mode'), targets };
+    if (model) {
+      if (!ordered) payload.fixed_target_id = selected[0];
+      payload.confirm_breaking_change = values.get('confirm') === 'on';
+      await api(`/api/admin/virtual-models/${model.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    } else {
+      const groupID = values.get('group_id');
+      if (groupID) payload.group_id = groupID;
+      else payload.group_name = values.get('group_name');
+      await api('/api/admin/virtual-models', { method: 'POST', body: JSON.stringify(payload) });
+      loadPlanSnapshot(true);
+    }
+    dialog.close();
+    flash(model ? 'Virtual routing updated. New requests use the new target immediately.' : 'Virtual route created.');
+    await loadVirtual();
+    await loadClients();
+    if (onSaved) await onSaved(payload.name);
+  } });
+}
+
 async function deleteVirtualModel(id) { const model = state.virtualModels.find(item => item.id === id); if (!await confirmAction({ title: `Delete ${model.canonical_model_id}?`, copy: 'Clients using this stable identity will receive model-not-found after deletion.', action: 'Delete virtual model' })) return; try { await api(`/api/admin/virtual-models/${id}`, { method: 'DELETE' }); flash('Virtual model deleted.'); loadPlanSnapshot(true); await loadVirtual(); await loadClients(); } catch (error) { flash(errorMessage(error), 'error'); } }
 
 async function loadClients() {
   const token = ++state.loadToken;
   const search = $('#client-search').value, group = $('#client-group-filter').value;
   // One request (one unit of the account's console budget) instead of five.
-  const view = await api(`/api/admin/clients-view?search=${encodeURIComponent(search || '')}&group=${encodeURIComponent(group || '')}`);
-  const result = view.client_keys, models = view.models, virtual = view.virtual_models, providers = view.providers, templates = view.templates;
+  let view = await api(`/api/admin/clients-view?search=${encodeURIComponent(search || '')}&group=${encodeURIComponent(group || '')}`);
   if (token !== state.loadToken) return;
+  // A group filter outlives its last client: once nothing matches, drop back
+  // to the unfiltered listing instead of showing "no clients" under a stale
+  // group (the group no longer exists in the account, so it can never match).
+  if (group && view.client_keys.data.length === 0) {
+    $('#client-group-filter').value = '';
+    view = await api(`/api/admin/clients-view?search=${encodeURIComponent(search || '')}&group=`);
+    if (token !== state.loadToken) return;
+  }
+  const result = view.client_keys, models = view.models, virtual = view.virtual_models, providers = view.providers, templates = view.templates;
   state.clients = result.data; state.models = models.data; state.virtualModels = virtual.data; state.providers = providers.data; state.templates = templates.data;
   renderClientGroupFilter();
   renderClients();
@@ -2043,9 +2164,12 @@ async function loadClients() {
 function renderClientGroupFilter() {
   const select = $('#client-group-filter');
   const current = select.value;
-  const groups = [...new Set(state.clients.map(c => c.group).filter(Boolean))].sort();
+  // The selected group stays listed even when the filtered listing is empty:
+  // it is the filter the operator chose, and loadClients drops back to the
+  // unfiltered view only when nothing matches the search term either.
+  const groups = [...new Set([...state.clients.map(c => c.group).filter(Boolean), current].filter(Boolean))].sort();
   select.innerHTML = '<option value="">All groups</option>' + groups.map(g => `<option value="${h(g)}">${h(g)}</option>`).join('');
-  select.value = groups.includes(current) ? current : '';
+  select.value = current || '';
 }
 function singleTargetOptions(client = null) {
   const providerEnabled = new Map(state.providers.map(item => [item.id, item.enabled]));
@@ -2684,6 +2808,7 @@ const ERROR_CLASS_SUMMARIES = {
   database_error: 'Internal database error',
   provider_credentials_locked: 'Provider credentials locked',
   client_cancelled: 'Client cancelled',
+  interrupted_shutdown: 'Interrupted by shutdown',
   client_timeout: 'Client timed out',
   free_model_requires_keyless: 'Free model needs no key',
   free_tier_rejected: 'Free tier rejected',
@@ -3211,6 +3336,7 @@ filterInput('#global-activity-search', value => { globalActivityFeed.setSearch(v
 let authHeaderDirty = false;
 let authHeaderClear = false;
 let activityStorageBusy = false;
+let activityStorageSizes = null;
 const activityStoragePath = '/api/admin/activity/storage';
 const activityStorageActions = {
   total: {
@@ -3239,6 +3365,33 @@ function formatActivityBytes(bytes) {
   }
 }
 
+function renderActivityStorageStatus() {
+  const status = $('#activity-storage-status');
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activityStorageSizes?.calculated_at)) / 60000));
+  const age = minutes > 0 ? `${minutes} minute${minutes === 1 ? '' : 's'} ago` : 'just now';
+  const label = activityStorageSizes
+    ? (activityStorageBusy ? `${age} · Updating…` : `Updated ${age}`)
+    : (activityStorageBusy ? 'Calculating…' : '');
+  if (status.textContent !== label) status.textContent = label;
+  $('.log-storage-spinner').hidden = !activityStorageBusy;
+}
+
+function renderActivityStorageSizes(sizes) {
+  activityStorageSizes = sizes;
+  const bytes = {
+    total: sizes.total_bytes,
+    errors: sizes.error_body_bytes,
+    messages: sizes.message_body_bytes,
+    other: sizes.other_bytes,
+  };
+  for (const [kind, size] of Object.entries(bytes)) {
+    const readout = $(`[data-log-size="${kind}"]`);
+    readout.textContent = formatActivityBytes(size);
+    readout.title = `${size.toLocaleString()} bytes`;
+  }
+  renderActivityStorageStatus();
+}
+
 async function refreshActivityStorage(category) {
   if (runtimeMode === 'hosted' || activityStorageBusy) return;
   activityStorageBusy = true;
@@ -3246,27 +3399,41 @@ async function refreshActivityStorage(category) {
   const errorBox = $('#activity-storage-error');
   errorBox.textContent = '';
   buttons.forEach(button => button.disabled = true);
+  renderActivityStorageStatus();
   try {
     if (category) {
       try {
         await api(`${activityStoragePath}/${category}`, { method: 'DELETE' });
+        activityStorageSizes = null;
+        $$('[data-log-size]').forEach(size => {
+          size.textContent = '—';
+          size.removeAttribute('title');
+        });
+        renderActivityStorageStatus();
         flash(activityStorageActions[category].done);
       } catch (error) {
         errorBox.textContent = errorMessage(error);
       }
+    } else {
+      const cached = await api(`${activityStoragePath}?cached=1`).catch(() => null);
+      if (cached) renderActivityStorageSizes(cached);
     }
     const sizes = await api(activityStoragePath);
-    const bytes = { total: sizes.total_bytes, errors: sizes.error_body_bytes, messages: sizes.message_body_bytes };
-    buttons.forEach(button => {
-      const kind = button.dataset.clearLogs;
-      $(`[data-log-size="${kind}"]`).textContent = formatActivityBytes(bytes[kind]);
-      button.disabled = kind === 'total' ? !sizes.has_activity : bytes[kind] === 0;
-    });
+    renderActivityStorageSizes(sizes);
   } catch (error) {
     if (!errorBox.textContent) errorBox.textContent = errorMessage(error);
-    $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
+    if (!activityStorageSizes) $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
   } finally {
     activityStorageBusy = false;
+    renderActivityStorageStatus();
+    if (activityStorageSizes) {
+      const availability = {
+        total: activityStorageSizes.has_activity,
+        errors: activityStorageSizes.error_body_bytes > 0,
+        messages: activityStorageSizes.message_body_bytes > 0,
+      };
+      buttons.forEach(button => button.disabled = !availability[button.dataset.clearLogs]);
+    }
   }
 }
 
@@ -3673,6 +3840,7 @@ setInterval(() => {
 // Relative age changes without additional network requests.
 setInterval(() => {
   if (state.view === 'providers' && !document.hidden) renderProviderUsage();
+  if (state.view === 'settings' && settingsTab === 'logging' && runtimeMode !== 'hosted' && !document.hidden) renderActivityStorageStatus();
 }, 30000);
 document.addEventListener('visibilitychange', () => {
   if (state.view === 'providers' && !document.hidden) loadQuota();
@@ -4539,7 +4707,7 @@ function reconcileLive() {
       const row = $(`tr[data-virtual-id="${CSS.escape(model.id)}"]`);
       if (!row) return;
       (model.targets || []).forEach(target => {
-        const key = target.provider_model_id || `${target.provider_name}/${target.upstream_model_id}`;
+        const key = virtualTargetID(target) || virtualTargetName(target);
         const line = $(`[data-target-key="${CSS.escape(key)}"]`, row);
         if (line) patchResolution(line, target);
       });
@@ -4611,7 +4779,7 @@ live.on('outcome', payload => {
   }
   if (liveViewActive('virtual') && !liveDialogOpen()) {
     state.virtualModels.forEach(model => (model.targets || []).forEach(target => {
-      const key = target.provider_model_id || `${target.provider_name}/${target.upstream_model_id}`;
+      const key = virtualTargetID(target) || virtualTargetName(target);
       if (!degrading.has(key)) return;
       const row = $(`tr[data-virtual-id="${CSS.escape(model.id)}"]`);
       const line = row && $(`[data-target-key="${CSS.escape(key)}"]`, row);

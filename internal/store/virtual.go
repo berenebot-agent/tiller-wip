@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/tiller-router/tiller-router/internal/id"
 )
@@ -12,6 +14,8 @@ var (
 	ErrVirtualGroupNotFound  = errors.New("store: virtual group not found")
 	ErrVirtualGroupNotEmpty  = errors.New("store: virtual group has models")
 	ErrVirtualModelNotFound  = errors.New("store: virtual model not found")
+	ErrVirtualTargetCycle    = errors.New("virtual target would create a loop")
+	ErrVirtualTargetInUse    = errors.New("virtual model is used by another route")
 	ErrVirtualTargetNotFound = errors.New("store: virtual target model not found")
 	ErrVirtualBindingInUse   = errors.New("store: virtual model referenced by a single client key")
 )
@@ -138,7 +142,7 @@ type VirtualModelRow struct {
 
 func (s *Scope) ListVirtualModels(ctx context.Context, filter ListFilter) ([]VirtualModelRow, error) {
 	pattern := "%" + filter.Search + "%"
-	rows, err := s.q.QueryContext(ctx, `SELECT v.id,g.id,g.name,v.name,g.name||'/'||v.name,v.routing_mode,v.created_at,v.updated_at FROM virtual_models v JOIN virtual_provider_groups g ON g.id=v.virtual_group_id WHERE v.account_id=? AND g.account_id=? AND (g.name LIKE ? OR v.name LIKE ? OR g.name||'/'||v.name LIKE ? OR EXISTS(SELECT 1 FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=v.id AND t.account_id=? AND m.account_id=? AND p.account_id=? AND (p.name LIKE ? OR m.upstream_model_id LIKE ? OR p.name||'/'||m.upstream_model_id LIKE ?))) ORDER BY g.name,v.name LIMIT ? OFFSET ?`, s.accountID, s.accountID, pattern, pattern, pattern, s.accountID, s.accountID, s.accountID, pattern, pattern, pattern, filter.Limit, filter.Offset)
+	rows, err := s.q.QueryContext(ctx, `SELECT v.id,g.id,g.name,v.name,g.name||'/'||v.name,v.routing_mode,v.created_at,v.updated_at FROM virtual_models v JOIN virtual_provider_groups g ON g.id=v.virtual_group_id WHERE v.account_id=? AND g.account_id=? AND (g.name LIKE ? OR v.name LIKE ? OR g.name||'/'||v.name LIKE ? OR EXISTS(SELECT 1 FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=v.id AND t.account_id=? AND m.account_id=? AND p.account_id=? AND (p.name LIKE ? OR m.upstream_model_id LIKE ? OR p.name||'/'||m.upstream_model_id LIKE ?)) OR EXISTS(SELECT 1 FROM virtual_model_targets t JOIN virtual_models child ON child.id=t.target_virtual_model_id AND child.account_id=t.account_id JOIN virtual_provider_groups cg ON cg.id=child.virtual_group_id AND cg.account_id=t.account_id WHERE t.virtual_model_id=v.id AND t.account_id=v.account_id AND cg.name||'/'||child.name LIKE ?)) ORDER BY g.name,v.name LIMIT ? OFFSET ?`, s.accountID, s.accountID, pattern, pattern, pattern, s.accountID, s.accountID, s.accountID, pattern, pattern, pattern, pattern, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +162,8 @@ func (s *Scope) ListVirtualModels(ctx context.Context, filter ListFilter) ([]Vir
 type VirtualTargetRow struct {
 	ID                       string
 	ProviderModelID          string
+	VirtualModelID           string
+	VirtualModelName         string
 	ProviderID               string
 	ProviderName             string
 	UpstreamModelID          string
@@ -178,7 +184,13 @@ type VirtualTargetRow struct {
 }
 
 func (s *Scope) VirtualTargets(ctx context.Context, virtualID string) ([]VirtualTargetRow, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT t.id,t.provider_model_id,p.id,p.name,m.upstream_model_id,coalesce(m.native_protocol,''),t.position,t.enabled,(p.enabled=1 AND m.available=1),CASE WHEN t.enabled=0 THEN 'Target is disabled' WHEN p.enabled=0 THEN 'Target provider is disabled' WHEN m.available=0 THEN 'Target model is retired' ELSE '' END,m.context_length,m.max_output_tokens,m.supports_tools,m.supports_vision,m.supports_reasoning,m.supports_structured_output,m.reasoning_capabilities,m.input_modalities,m.output_modalities FROM virtual_model_targets t JOIN provider_models m ON m.id=t.provider_model_id JOIN providers p ON p.id=m.provider_id WHERE t.virtual_model_id=? AND t.account_id=? AND m.account_id=? AND p.account_id=? ORDER BY t.position`, virtualID, s.accountID, s.accountID, s.accountID)
+	rows, err := s.q.QueryContext(ctx, `SELECT t.id,coalesce(t.provider_model_id,''),coalesce(child.id,''),coalesce(g.name||'/'||child.name,''),coalesce(p.id,''),coalesce(p.name,''),coalesce(m.upstream_model_id,''),coalesce(m.native_protocol,''),t.position,t.enabled,coalesce(p.enabled=1 AND m.available=1,0),CASE WHEN t.enabled=0 THEN 'Target is disabled' WHEN p.enabled=0 THEN 'Target provider is disabled' WHEN m.available=0 THEN 'Target model is retired' ELSE '' END,m.context_length,m.max_output_tokens,m.supports_tools,m.supports_vision,m.supports_reasoning,m.supports_structured_output,m.reasoning_capabilities,m.input_modalities,m.output_modalities
+ FROM virtual_model_targets t
+ LEFT JOIN provider_models m ON m.id=t.provider_model_id AND m.account_id=t.account_id
+ LEFT JOIN providers p ON p.id=m.provider_id AND p.account_id=t.account_id
+ LEFT JOIN virtual_models child ON child.id=t.target_virtual_model_id AND child.account_id=t.account_id
+ LEFT JOIN virtual_provider_groups g ON g.id=child.virtual_group_id AND g.account_id=t.account_id
+ WHERE t.virtual_model_id=? AND t.account_id=? AND (p.id IS NOT NULL OR g.id IS NOT NULL) ORDER BY t.position`, virtualID, s.accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +199,7 @@ func (s *Scope) VirtualTargets(ctx context.Context, virtualID string) ([]Virtual
 	for rows.Next() {
 		var v VirtualTargetRow
 		var enabled, available int
-		if err := rows.Scan(&v.ID, &v.ProviderModelID, &v.ProviderID, &v.ProviderName, &v.UpstreamModelID, &v.NativeProtocol, &v.Position, &enabled, &available, &v.Warning, &v.ContextLength, &v.MaxOutputTokens, &v.SupportsTools, &v.SupportsVision, &v.SupportsReasoning, &v.SupportsStructuredOutput, &v.ReasoningCapabilities, &v.InputModalities, &v.OutputModalities); err != nil {
+		if err := rows.Scan(&v.ID, &v.ProviderModelID, &v.VirtualModelID, &v.VirtualModelName, &v.ProviderID, &v.ProviderName, &v.UpstreamModelID, &v.NativeProtocol, &v.Position, &enabled, &available, &v.Warning, &v.ContextLength, &v.MaxOutputTokens, &v.SupportsTools, &v.SupportsVision, &v.SupportsReasoning, &v.SupportsStructuredOutput, &v.ReasoningCapabilities, &v.InputModalities, &v.OutputModalities); err != nil {
 			return nil, err
 		}
 		v.Enabled = enabled != 0
@@ -200,6 +212,7 @@ func (s *Scope) VirtualTargets(ctx context.Context, virtualID string) ([]Virtual
 // VirtualTargetInput is one ordered target to persist.
 type VirtualTargetInput struct {
 	ProviderModelID string
+	VirtualModelID  string
 	Enabled         bool
 }
 
@@ -208,19 +221,43 @@ func (s *Scope) replaceVirtualTargets(ctx context.Context, virtualID string, tar
 		return err
 	}
 	now := now()
+	var options map[string]VirtualTargetOption
 	for i, target := range targets {
-		var exists int
-		if err := s.q.QueryRowContext(ctx, `SELECT count(*) FROM provider_models WHERE id=? AND account_id=?`, target.ProviderModelID, s.accountID).Scan(&exists); err != nil {
-			return err
-		}
-		if exists != 1 {
-			return ErrVirtualTargetNotFound
+		var realID, childID any
+		if target.VirtualModelID != "" {
+			if options == nil {
+				candidates, err := s.virtualTargetOptions(ctx, virtualID, false)
+				if err != nil {
+					return err
+				}
+				options = make(map[string]VirtualTargetOption, len(candidates))
+				for _, option := range candidates {
+					options[option.ID] = option
+				}
+			}
+			option, ok := options[target.VirtualModelID]
+			if !ok {
+				return ErrVirtualTargetNotFound
+			}
+			if option.Blocked != "" {
+				return fmt.Errorf("%w: %s", ErrVirtualTargetCycle, option.Blocked)
+			}
+			childID = target.VirtualModelID
+		} else {
+			var exists int
+			if err := s.q.QueryRowContext(ctx, `SELECT count(*) FROM provider_models WHERE id=? AND account_id=?`, target.ProviderModelID, s.accountID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists != 1 {
+				return ErrVirtualTargetNotFound
+			}
+			realID = target.ProviderModelID
 		}
 		targetID, err := id.New()
 		if err != nil {
 			return err
 		}
-		if _, err := s.q.ExecContext(ctx, `INSERT INTO virtual_model_targets(id,account_id,virtual_model_id,provider_model_id,position,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`, targetID, s.accountID, virtualID, target.ProviderModelID, i+1, boolInt(target.Enabled), now, now); err != nil {
+		if _, err := s.q.ExecContext(ctx, `INSERT INTO virtual_model_targets(id,account_id,virtual_model_id,provider_model_id,target_virtual_model_id,position,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`, targetID, s.accountID, virtualID, realID, childID, i+1, boolInt(target.Enabled), now, now); err != nil {
 			return err
 		}
 	}
@@ -275,12 +312,8 @@ func (s *Scope) CreateVirtualModel(ctx context.Context, in CreateVirtualModelInp
 				return err
 			}
 		}
-		primary := in.Targets[0].ProviderModelID
-		var primaryProvider string
-		if err := tx.q.QueryRowContext(ctx, `SELECT provider_id FROM provider_models WHERE id=? AND account_id=?`, primary, tx.accountID).Scan(&primaryProvider); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrVirtualTargetNotFound
-			}
+		primaryProvider, primary, err := tx.virtualPrimary(ctx, in.Targets[0])
+		if err != nil {
 			return err
 		}
 		if _, err := tx.q.ExecContext(ctx, `INSERT INTO virtual_models(id,account_id,virtual_group_id,name,target_provider_id,target_provider_model_id,routing_mode,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`, in.ID, tx.accountID, groupID, in.Name, primaryProvider, primary, in.RoutingMode, now, now); err != nil {
@@ -309,7 +342,7 @@ type VirtualModelEditable struct {
 
 func (s *Scope) GetVirtualModelEditable(ctx context.Context, id string) (VirtualModelEditable, error) {
 	var v VirtualModelEditable
-	err := s.q.QueryRowContext(ctx, `SELECT name,target_provider_id,target_provider_model_id,routing_mode FROM virtual_models WHERE id=? AND account_id=?`, id, s.accountID).
+	err := s.q.QueryRowContext(ctx, `SELECT name,coalesce(target_provider_id,''),coalesce(target_provider_model_id,''),routing_mode FROM virtual_models WHERE id=? AND account_id=?`, id, s.accountID).
 		Scan(&v.Name, &v.TargetProviderID, &v.TargetModelID, &v.RoutingMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return VirtualModelEditable{}, ErrVirtualModelNotFound
@@ -341,25 +374,20 @@ type UpdateVirtualModelInput struct {
 // change with values merged from an earlier read.
 func (s *Scope) UpdateVirtualModel(ctx context.Context, in UpdateVirtualModelInput) error {
 	return s.RunTx(ctx, nil, func(tx *Scope) error {
-		if in.ReplaceTargets {
-			primary := in.Targets[0].ProviderModelID
-			var primaryProvider string
-			if err := tx.q.QueryRowContext(ctx, `SELECT provider_id FROM provider_models WHERE id=? AND account_id=?`, primary, tx.accountID).Scan(&primaryProvider); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return ErrVirtualTargetNotFound
-				}
-				return err
-			}
-			in.TargetProvider, in.TargetModel = primaryProvider, primary
-			in.TargetSet = true
-		}
 		set := "updated_at=?"
 		args := []any{now()}
 		if in.NameSet {
 			set += ",name=?"
 			args = append(args, in.Name)
 		}
-		if in.TargetSet {
+		if in.ReplaceTargets {
+			provider, model, err := tx.virtualPrimary(ctx, in.Targets[0])
+			if err != nil {
+				return err
+			}
+			set += ",target_provider_id=?,target_provider_model_id=?"
+			args = append(args, provider, model)
+		} else if in.TargetSet {
 			set += ",target_provider_id=?,target_provider_model_id=?"
 			args = append(args, in.TargetProvider, in.TargetModel)
 		}
@@ -392,6 +420,26 @@ func (s *Scope) DeleteVirtualModel(ctx context.Context, modelID string) error {
 		}
 		if bindings > 0 {
 			return ErrVirtualBindingInUse
+		}
+		rows, err := tx.q.QueryContext(ctx, `SELECT g.name||'/'||v.name FROM virtual_model_targets t JOIN virtual_models v ON v.id=t.virtual_model_id AND v.account_id=t.account_id JOIN virtual_provider_groups g ON g.id=v.virtual_group_id AND g.account_id=v.account_id WHERE t.target_virtual_model_id=? AND t.account_id=? ORDER BY 1`, modelID, tx.accountID)
+		if err != nil {
+			return err
+		}
+		var parents []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				return err
+			}
+			parents = append(parents, name)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(parents) > 0 {
+			return fmt.Errorf("%w: %s", ErrVirtualTargetInUse, strings.Join(parents, ", "))
 		}
 		if _, err := tx.q.ExecContext(ctx, `DELETE FROM client_single_bindings WHERE virtual_model_id=? AND client_key_id IN (SELECT id FROM client_keys WHERE key_type='catalogue' AND account_id=?) AND account_id=?`, modelID, tx.accountID, tx.accountID); err != nil {
 			return err
