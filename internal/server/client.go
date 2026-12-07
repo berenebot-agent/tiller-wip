@@ -2311,6 +2311,12 @@ func clientFailureClass(ctx context.Context, fallback string) string {
 		if errors.Is(cause, errAccountSuspended) {
 			return codeAccountSuspended
 		}
+		// Shutdown interrupts in-flight requests through the HTTP base
+		// context, so without this the cause reads as a client cancel and a
+		// restart is misreported as the client hanging up.
+		if errors.Is(cause, ErrInterruptedShutdown) {
+			return codeShutdown
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "client_timeout"
 		}
