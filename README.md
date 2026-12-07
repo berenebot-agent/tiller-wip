@@ -2,9 +2,8 @@
   <img src="internal/web/assets/media/tiller-mark.svg" width="88" alt="Tiller Router">
 </p>
 
-<h1 align="center">Tiller Router</h1>
-
-<p align="center"><strong>Switch models without reconfiguring your tools.</strong></p>
+<p align="center"><strong>Tiller Router</strong></p>
+<p align="center">Switch models without reconfiguring your tools.</p>
 
 Switch models without reconfiguring your tools.
 
