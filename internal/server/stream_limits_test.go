@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http/httptest"
 
 	"bytes"
@@ -106,5 +107,20 @@ func TestSuspendCancelsOnlyThatAccountsStreams(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("stream did not end after account suspension")
+	}
+}
+
+func TestClientFailureClassRecordsInterruptedShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	child, stop := context.WithCancel(ctx)
+	defer stop()
+	cancel(ErrInterruptedShutdown)
+	if got := clientFailureClass(child, "client_cancelled"); got != codeShutdown {
+		t.Fatalf("class = %q, want %q", got, codeShutdown)
+	}
+	plain, cancelPlain := context.WithCancel(context.Background())
+	cancelPlain()
+	if got := clientFailureClass(plain, "x"); got != "client_cancelled" {
+		t.Fatalf("plain cancel class = %q", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/tiller-router/tiller-router/internal/config"
 	"github.com/tiller-router/tiller-router/internal/database"
 	"github.com/tiller-router/tiller-router/internal/id"
 	"github.com/tiller-router/tiller-router/internal/providers"
@@ -367,7 +368,7 @@ func (s *Server) recordLastOutcome(row *logRow) {
 // ended the request rather than because the target misbehaved. The request
 // context error is captured on the attempt for exactly this distinction.
 func clientCausedFailure(attempt requestAttempt) bool {
-	if attempt.failureClass == "client_cancelled" || attempt.failureClass == "client_timeout" {
+	if attempt.failureClass == "client_cancelled" || attempt.failureClass == "client_timeout" || attempt.failureClass == codeShutdown {
 		return true
 	}
 	return attempt.clientCtxErr != ""
@@ -378,6 +379,12 @@ func clientCausedFailure(attempt requestAttempt) bool {
 func (s *Server) pruneRequestLogs(ctx context.Context) {
 	_ = s.storeHandle().PruneRequestLogs(ctx, time.Now())
 	s.invalidateAllUsageAggregates()
+	if s.config.Mode != config.ModeHosted && ctx.Err() == nil {
+		_, err := s.refreshActivityStorage(ctx, s.scopeFor(database.LocalAccountID))
+		if err != nil && ctx.Err() == nil && s.logger != nil {
+			s.logger.Warn("scheduled Activity storage refresh failed", "error_class", fmt.Sprintf("%T", err))
+		}
+	}
 }
 
 // outputObserver records the delay from an attempt's start to its first

@@ -57,7 +57,7 @@ func (s *Server) publishLiveRequest(row *logRow, completed bool) {
 		if row.httpStatus < 200 || row.httpStatus >= 300 || row.errorText != nil {
 			v.State = "failed"
 		}
-		if row.errorText != nil && (*row.errorText == "client_cancelled" || *row.errorText == "client_timeout") {
+		if row.errorText != nil && (*row.errorText == "client_cancelled" || *row.errorText == "client_timeout" || *row.errorText == codeShutdown) {
 			v.State = "cancelled"
 		}
 		v.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -203,7 +203,7 @@ func (s *Server) reconcileLiveRequests(w http.ResponseWriter, r *http.Request) {
 			if row.HTTPStatus < 200 || row.HTTPStatus >= 300 || row.ErrorText != nil {
 				v.State = "failed"
 			}
-			if row.ErrorText != nil && (*row.ErrorText == "client_cancelled" || *row.ErrorText == "client_timeout") {
+			if row.ErrorText != nil && (*row.ErrorText == "client_cancelled" || *row.ErrorText == "client_timeout" || *row.ErrorText == codeShutdown) {
 				v.State = "cancelled"
 			}
 			at, err := time.Parse(time.RFC3339Nano, row.CreatedAt)
