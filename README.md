@@ -4,9 +4,7 @@
 
 <h1 align="center">Tiller Router</h1>
 
----
-
-## One endpoint. One key per client. Steer the models behind it.
+<h2 align="center">One endpoint. One key per client. Steer the models behind it. </h2>
 
 Switch models without reconfiguring your tools.
 
