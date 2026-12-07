@@ -2,7 +2,8 @@
   <img src="internal/web/assets/media/tiller-mark.svg" width="88" alt="Tiller Router">
 </p>
 
-<p align="center"><strong>Tiller Router</strong></p>
+<h1 align="center">Tiller Router</h1>
+
 <p align="center">Switch models without reconfiguring your tools.</p>
 
 Tiller is a self-hosted LLM router. Point your tools at one endpoint and give each its own key. Change one tool’s route in the web UI and its next request uses the new model. Same URL, same key, same model name. Your other tools stay put.
