@@ -881,14 +881,14 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 			s.publishLiveRequest(row, false)
 			if ctxErr := r.Context().Err(); ctxErr != nil {
 				class := clientFailureClass(r.Context(), "client_cancelled")
-				row.httpStatus = 502
+				row.httpStatus = terminalStatus(class, 502)
 				row.errorText = strPtr(class)
 				row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 				row.fallbackReason = strPtr(class)
 				if failAfterCommit(class) {
 					return
 				}
-				inferenceError(w, 502, "api_error", class, "The client request ended before fallback could complete.", incoming == providers.ProtocolMessages)
+				inferenceError(w, terminalStatus(class, 502), "api_error", class, "The client request ended before fallback could complete.", incoming == providers.ProtocolMessages)
 				return
 			}
 			attemptStart := time.Now()
@@ -1154,20 +1154,20 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 				nonTranslationFailure = true
 				if r.Context().Err() != nil {
 					class = clientFailureClass(r.Context(), "client_cancelled")
-					row.httpStatus = 502
+					row.httpStatus = terminalStatus(class, 502)
 					row.errorText = strPtr(class)
 					row.fallbackReason = strPtr(class)
 					if failAfterCommit(class) {
 						return
 					}
-					inferenceError(w, 502, "api_error", class, "The client request ended before fallback could complete.", incoming == providers.ProtocolMessages)
+					inferenceError(w, terminalStatus(class, 502), "api_error", class, "The client request ended before fallback could complete.", incoming == providers.ProtocolMessages)
 					return
 				}
 				if cooldownSeconds > 0 && cooldownTrigger(class, 0) && r.Context().Err() == nil {
 					s.openCooldown(candidate, class, row, cooldownSeconds, fixedUpstreamErrorMessage(class))
 				}
 				if !route.Virtual {
-					row.httpStatus = 502
+					row.httpStatus = terminalStatus(class, 502)
 					row.errorText = strPtr(class)
 					row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 					if failAfterCommit(class) {
@@ -1425,13 +1425,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 				row.attempts[len(row.attempts)-1].errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 				s.logAttempt(row, row.attempts[len(row.attempts)-1])
 				if !route.Virtual || r.Context().Err() != nil {
-					row.httpStatus = 502
+					row.httpStatus = terminalStatus(class, 502)
 					row.errorText = strPtr(class)
 					row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 					if failAfterCommit(class) {
 						return
 					}
-					inferenceError(w, 502, "api_error", class, message, incoming == providers.ProtocolMessages)
+					inferenceError(w, terminalStatus(class, 502), "api_error", class, message, incoming == providers.ProtocolMessages)
 					return
 				}
 				row.fallbackUsed = true
@@ -1491,7 +1491,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, incoming provider
 						row.resolvedProvider, row.resolvedModel = &candidate.Provider.Name, &candidate.UpstreamModelID
 						row.attempts = append(row.attempts, attempt)
 						s.logAttempt(row, attempt)
-						row.httpStatus = http.StatusBadGateway
+						row.httpStatus = terminalStatus(class, http.StatusBadGateway)
 						row.errorText, row.errorMessage = &class, attempt.errorMessage
 						inferenceError(w, row.httpStatus, "api_error", class, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
 						return
@@ -1526,7 +1526,7 @@ routeDone:
 	s.maybeNotify(row, route, resp)
 	if resp == nil {
 		if terminalPreflightClass == "upstream_response_too_large" {
-			row.httpStatus = 502
+			row.httpStatus = terminalStatus(terminalPreflightClass, 502)
 			row.errorText = strPtr(terminalPreflightClass)
 			row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(terminalPreflightClass))
 			if failAfterCommit(terminalPreflightClass) {
@@ -1711,11 +1711,11 @@ routeDone:
 						class = "upstream_timeout"
 					}
 					class = clientFailureClass(r.Context(), class)
-					row.httpStatus = 502
+					row.httpStatus = terminalStatus(class, 502)
 					row.errorText = strPtr(class)
 					row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 					markLastAttemptFailed(row, class)
-					inferenceError(w, 502, "api_error", class, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
+					inferenceError(w, terminalStatus(class, 502), "api_error", class, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
 					return
 				}
 				row.copyUsage(usage)
@@ -1737,7 +1737,7 @@ routeDone:
 				class = "upstream_timeout"
 			}
 			class = clientFailureClass(r.Context(), class)
-			row.httpStatus = 502
+			row.httpStatus = terminalStatus(class, 502)
 			row.errorText = strPtr(class)
 			row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 			markLastAttemptFailed(row, class)
@@ -1775,7 +1775,7 @@ routeDone:
 				class = "upstream_timeout"
 			}
 			class = clientFailureClass(r.Context(), class)
-			row.httpStatus = 502
+			row.httpStatus = terminalStatus(class, 502)
 			row.errorText = strPtr(class)
 			row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 			markLastAttemptFailed(row, class)
@@ -1797,11 +1797,13 @@ routeDone:
 			class = "upstream_timeout"
 		}
 		class = clientFailureClass(r.Context(), class)
-		row.httpStatus = 502
+		row.httpStatus = terminalStatus(class, 502)
 		row.errorText = strPtr(class)
 		row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(class))
 		markLastAttemptFailed(row, class)
-		failAfterCommit(class)
+		if !failAfterCommit(class) {
+			inferenceError(w, row.httpStatus, "api_error", class, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
+		}
 		return
 	}
 	extractUsage(body, usage)
@@ -1919,12 +1921,12 @@ func (s *Server) recordPreOutputFailure(
 	}
 	if r.Context().Err() != nil {
 		clientClass := clientFailureClass(r.Context(), class)
-		row.httpStatus = 502
+		row.httpStatus = terminalStatus(clientClass, 502)
 		row.errorText = strPtr(clientClass)
 		row.errorMessage = strPtrIfNonEmpty(fixedUpstreamErrorMessage(clientClass))
 		row.fallbackReason = strPtr(clientClass)
 		if !committed {
-			inferenceError(w, 502, "api_error", clientClass, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
+			inferenceError(w, terminalStatus(clientClass, 502), "api_error", clientClass, "The upstream provider could not complete the request.", incoming == providers.ProtocolMessages)
 		}
 		return false
 	}

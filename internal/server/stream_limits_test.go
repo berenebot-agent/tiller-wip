@@ -124,3 +124,86 @@ func TestClientFailureClassRecordsInterruptedShutdown(t *testing.T) {
 		t.Fatalf("plain cancel class = %q", got)
 	}
 }
+
+// interruptAll ends every registered in-flight request the way the shutdown
+// grace period does: by cancelling its context with ErrInterruptedShutdown.
+func interruptAll(s *Server) {
+	s.streams.mu.Lock()
+	var cancels []context.CancelCauseFunc
+	for _, byID := range s.streams.cancels {
+		for _, cancel := range byID {
+			cancels = append(cancels, cancel)
+		}
+	}
+	s.streams.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel(ErrInterruptedShutdown)
+	}
+}
+
+func TestTerminalStatusUsesLimitStatuses(t *testing.T) {
+	for class, want := range map[string]int{
+		codeShutdown: http.StatusServiceUnavailable, codeStreamTimeLimit: http.StatusGatewayTimeout,
+		codeAccountSuspended: http.StatusForbidden, "upstream_read_error": http.StatusBadGateway,
+	} {
+		if got := terminalStatus(class, http.StatusBadGateway); got != want {
+			t.Errorf("terminalStatus(%q) = %d, want %d", class, got, want)
+		}
+	}
+}
+
+func TestShutdownBeforeOutputReturns503(t *testing.T) {
+	stall := func(model string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/models" {
+				_, _ = io.WriteString(w, fmt.Sprintf(`{"object":"list","data":[{"id":%q}]}`, model))
+				return
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+		}
+	}
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+		t.Run(path, func(t *testing.T) {
+			api, secret, canonical, _ := cooldownTestHarness(t, stall("model-a"), stall("model-b"))
+			api.server.config.MaxStreamDuration = time.Minute
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				interruptAll(api.server)
+			}()
+			resp, payload := clientCall(t, api.base, secret, path, map[string]any{
+				"model": canonical, "max_tokens": 16, "messages": []any{map[string]any{"role": "user", "content": "hi"}},
+			})
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d %v, want 503", resp.StatusCode, payload)
+			}
+			text := strings.ToLower(fmt.Sprint(payload))
+			if !strings.Contains(text, codeShutdown) || !strings.Contains(text, "retry") {
+				t.Fatalf("payload missing %s / retry message: %v", codeShutdown, payload)
+			}
+		})
+	}
+}
+
+func TestShutdownMidStreamEmitsProtocolError(t *testing.T) {
+	api, secret, canonical, _ := cooldownTestHarness(t, trickleUpstream("model-a", 20*time.Millisecond), trickleUpstream("model-b", 20*time.Millisecond))
+	api.server.config.MaxStreamDuration = time.Minute
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		interruptAll(api.server)
+	}()
+	resp, _ := clientCall(t, api.base, secret, "/v1/chat/completions", map[string]any{
+		"model": canonical, "messages": []any{map[string]any{"role": "user", "content": "hi"}}, "stream": true,
+	})
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("committed stream status = %d, want 200 (cannot change after streaming starts)", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), "tick") || !strings.Contains(string(body), codeShutdown) {
+		t.Fatalf("expected streamed content then a %s error event, got: %q", codeShutdown, body)
+	}
+}

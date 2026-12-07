@@ -40,6 +40,16 @@ func limitErrorDetail(code string) (status int, message string, ok bool) {
 	return 0, "", false
 }
 
+// terminalStatus is the HTTP status to answer and record for a request that
+// ended with the given failure class: the limit status for Tiller's own limit
+// classes, otherwise def.
+func terminalStatus(class string, def int) int {
+	if st, _, ok := limitErrorDetail(class); ok {
+		return st
+	}
+	return def
+}
+
 // streamRegistry tracks the cancel function of every in-flight inference
 // request per account so a suspension can end them immediately.
 type streamRegistry struct {
