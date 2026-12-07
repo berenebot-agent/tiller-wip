@@ -3309,14 +3309,12 @@ async function refreshActivityStorage(category) {
       // Paint whatever the server already calculated so the panel is populated
       // immediately; measuring the databases is the slow part, so it continues
       // in the background instead of holding the readouts at "Loading…".
-      try {
-        const cached = await api(`${activityStoragePath}?cached=1`);
+      // A 204 (nothing measured yet) comes back from api() as null.
+      const cached = await api(`${activityStoragePath}?cached=1`);
+      if (cached) {
         paintActivityStorage(cached);
         lastActivityCalculatedAt = cached.calculated_at;
         if (status) status.textContent = activityStorageStatus(cached.calculated_at, true);
-      } catch (error) {
-        // 204 means nothing has been measured yet; the refresh below fills it in.
-        if (error?.status !== 204) throw error;
       }
     }
     setActivityStoragePending(true);

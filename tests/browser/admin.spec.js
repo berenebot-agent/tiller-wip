@@ -302,6 +302,23 @@ test('logging storage shows cached sizes while refreshing and confirms a scoped 
   await expect(spinner).toBeHidden();
 });
 
+test('logging storage still calculates when the server has no cached snapshot', async ({ page }) => {
+  const sizes = { total_bytes: 8192, error_body_bytes: 1536, message_body_bytes: 4096, other_bytes: 2560, has_activity: true };
+  let fresh = 0;
+  await page.route(/\/api\/admin\/activity\/storage\?cached=1$/, route => route.fulfill({ status: 204 }));
+  await page.route('**/api/admin/activity/storage', route => {
+    fresh++;
+    return route.fulfill({ json: { ...sizes, calculated_at: new Date().toISOString() } });
+  });
+  await openAdmin(page);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('tab', { name: 'Logging' }).click();
+  await expect(page.locator('[data-log-size="total"]')).toHaveText('8 KiB');
+  await expect(page.locator('#activity-storage-status')).toHaveText('Updated just now');
+  await expect(page.locator('#activity-storage-error')).toHaveText('');
+  expect(fresh).toBe(1);
+});
+
 test('switch-activation waits for a completed mouse click and accepts keyboard activation', async ({ page }) => {
   await openAdmin(page);
   await page.getByRole('link', { name: 'Settings' }).click();
