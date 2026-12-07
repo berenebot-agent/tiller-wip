@@ -3211,6 +3211,7 @@ filterInput('#global-activity-search', value => { globalActivityFeed.setSearch(v
 let authHeaderDirty = false;
 let authHeaderClear = false;
 let activityStorageBusy = false;
+let lastActivityCalculatedAt = '';
 const activityStoragePath = '/api/admin/activity/storage';
 const activityStorageActions = {
   total: {
@@ -3239,11 +3240,61 @@ function formatActivityBytes(bytes) {
   }
 }
 
+// relativeActivityAge renders a snapshot timestamp as coarse, glanceable age.
+// Storage figures are cached and refreshed on a slow cadence, so an exact
+// clock time would overstate their precision.
+function relativeActivityAge(calculatedAt) {
+  const then = Date.parse(calculatedAt);
+  if (!Number.isFinite(then)) return 'earlier';
+  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
+  if (seconds < 30) return 'just now';
+  if (seconds < 90) return 'a minute ago';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} minutes ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours} ${hours === 1 ? 'hour' : 'hours'} ago` : 'more than a day ago';
+}
+
+// activityStorageStatus names when the shown figures were measured, and says so
+// when a fresh measurement is still running behind them. The pending form omits
+// the "Updated" prefix: the figures on screen are stale by definition, and the
+// age is what the reader wants while waiting.
+function activityStorageStatus(calculatedAt, pending) {
+  if (!calculatedAt) return pending ? 'Updating…' : '';
+  const age = relativeActivityAge(calculatedAt);
+  return pending ? `${age} · Updating…` : `Updated ${age}`;
+}
+
+// paintActivityStorage applies one storage snapshot to the Settings readouts.
+function paintActivityStorage(sizes) {
+  const bytes = {
+    total: sizes.total_bytes,
+    errors: sizes.error_body_bytes,
+    messages: sizes.message_body_bytes,
+    other: sizes.other_bytes,
+  };
+  $$('[data-clear-logs]').forEach(button => {
+    const kind = button.dataset.clearLogs;
+    button.disabled = kind === 'total' ? !sizes.has_activity : bytes[kind] === 0;
+  });
+  Object.entries(bytes).forEach(([kind, value]) => {
+    const target = $(`[data-log-size="${kind}"]`);
+    // other_bytes is local-only; hosted payloads omit it.
+    if (target && typeof value === 'number') target.textContent = formatActivityBytes(value);
+  });
+}
+
+function setActivityStoragePending(pending) {
+  const spinner = $('.log-storage-spinner');
+  if (spinner) spinner.hidden = !pending;
+}
+
 async function refreshActivityStorage(category) {
   if (runtimeMode === 'hosted' || activityStorageBusy) return;
   activityStorageBusy = true;
   const buttons = $$('[data-clear-logs]');
   const errorBox = $('#activity-storage-error');
+  const status = $('#activity-storage-status');
   errorBox.textContent = '';
   buttons.forEach(button => button.disabled = true);
   try {
@@ -3254,18 +3305,35 @@ async function refreshActivityStorage(category) {
       } catch (error) {
         errorBox.textContent = errorMessage(error);
       }
+    } else {
+      // Paint whatever the server already calculated so the panel is populated
+      // immediately; measuring the databases is the slow part, so it continues
+      // in the background instead of holding the readouts at "Loading…".
+      try {
+        const cached = await api(`${activityStoragePath}?cached=1`);
+        paintActivityStorage(cached);
+        lastActivityCalculatedAt = cached.calculated_at;
+        if (status) status.textContent = activityStorageStatus(cached.calculated_at, true);
+      } catch (error) {
+        // 204 means nothing has been measured yet; the refresh below fills it in.
+        if (error?.status !== 204) throw error;
+      }
     }
+    setActivityStoragePending(true);
     const sizes = await api(activityStoragePath);
-    const bytes = { total: sizes.total_bytes, errors: sizes.error_body_bytes, messages: sizes.message_body_bytes };
-    buttons.forEach(button => {
-      const kind = button.dataset.clearLogs;
-      $(`[data-log-size="${kind}"]`).textContent = formatActivityBytes(bytes[kind]);
-      button.disabled = kind === 'total' ? !sizes.has_activity : bytes[kind] === 0;
-    });
+    paintActivityStorage(sizes);
+    lastActivityCalculatedAt = sizes.calculated_at;
+    if (status) status.textContent = activityStorageStatus(sizes.calculated_at, false);
   } catch (error) {
     if (!errorBox.textContent) errorBox.textContent = errorMessage(error);
-    $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
+    // Keep the cached snapshot and its age: those figures are stale, not wrong,
+    // and blanking them would leave the panel looking broken after one failure.
+    if (status) status.textContent = activityStorageStatus(lastActivityCalculatedAt, false);
+    if (!$$('[data-log-size]').some(size => size.textContent !== 'Loading…')) {
+      $$('[data-log-size]').forEach(size => size.textContent = 'Unavailable');
+    }
   } finally {
+    setActivityStoragePending(false);
     activityStorageBusy = false;
   }
 }
