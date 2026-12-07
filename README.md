@@ -183,7 +183,7 @@ TILLER_INGRESS_NETWORK_EXTERNAL=true                 # set only for a pre-existi
 
 ## Advanced
 
-Headless and hosted-operation topics: [docs/management-api.md](docs/management-api.md) covers the management API
+Headless and hosted-operation topics: [docs/MANAGEMENT-API.md](docs/MANAGEMENT-API.md) covers the management API
 (tokens, scopes, quickstart; every instance also serves `/api/admin`, `/api.json`
 and `/api/openapi.json`), and [docs/ADVANCED.md](docs/ADVANCED.md) covers
 embedding Tiller as another application's LLM gateway, hosted Compose
@@ -216,7 +216,7 @@ With a Single key, `main` can be redirected from the control panel without chang
 
 ### Connect your tools
 
-See the [client integrations guide](docs/client-integrations.md) for SDK examples, client configuration, cURL probes, and reusable application clients.
+See the [client integrations guide](docs/CLIENT-INTEGRATIONS.md) for SDK examples, client configuration, cURL probes, and reusable application clients.
 
 ## Design principles
 

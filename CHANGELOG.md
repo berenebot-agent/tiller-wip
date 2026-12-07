@@ -7,6 +7,10 @@ a stable `1.0`.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
+### Added
+
 - Opt-in pseudonymous installation telemetry through QuollCall (operated by HGO
   Labs). It is off until the installation administrator enables it from a
   non-blocking consent banner or Settings → Privacy & Telemetry (the platform
@@ -36,6 +40,56 @@ a stable `1.0`.
   `GET /api/admin/activity/{id}/bodies` or through CSV export.
 - Hosted Settings links to the Privacy Policy alongside the opt-in body logging
   controls.
+
+### Changed
+
+- Graceful shutdown is bounded to about 8 seconds: in-flight requests get 3
+  seconds after SIGTERM, requests still running (typically long streams) are
+  then interrupted, and the Activity writer gets 3 seconds to flush, inside
+  Docker's default 10-second stop timeout. Interrupted requests are recorded in
+  Activity as `interrupted_shutdown` (shown as "interrupted by shutdown", not as
+  a client hang-up) and answered with `503`. Stream-time-limit and
+  account-suspension errors likewise return their real HTTP statuses (`504` and
+  `403`) instead of `502`.
+- Self-hosted Settings → Logging shows Activity storage sizes (total, detailed
+  error bodies, message bodies and other) with a one-click clear for each
+  category. Sizes are measured once and cached, shown immediately with a
+  spinner while they are recalculated, and the previous figures are kept if a
+  recalculation fails. Local mode only; clearing is scoped to the current
+  account's rows.
+- A non-streaming Chat Completions request that is served by a Messages or
+  Responses upstream now returns `content` as a string (or `null` for
+  tool-call-only replies) instead of a content-part array, which strict
+  clients such as litellm rejected.
+- Provider model filters ("Show retired") now default to hiding retired models.
+- Hosted: the Umami integration can send a `tiller_page_load` event for each
+  counted page load, and page-path reporting inside the analytics frame is
+  fixed. The frame loads its bootstrap inline under a hash-restricted CSP.
+
+### Fixed
+
+- Non-streaming requests served by an upstream that always streams are fully
+  aggregated before a response is committed, so an empty or stream-error
+  upstream response can use ordered fallback or return a real error. Omitted `stream` flags stay on the JSON
+  path for SDK callers.
+- A valid provider OAuth token keeps being served when an early refresh fails
+  (for example a transient token-endpoint error), and refresh recovery is bound
+  to the current connection and the credential the provider actually rejected.
+- Activity: duplicate error boxes in the history table, mobile cards and Live
+  Activity pane are gone, the reasoning-omitted notice is a compact marker, and
+  mobile Live Activity cards fit one row. Queued Activity bodies are capped in
+  memory so a burst of large captured bodies cannot exhaust it.
+- Mobile permission groups collapse and expand correctly, and a cancelled
+  passkey sign-in now says so clearly.
+
+### Documentation
+
+- Guides are renamed to upper-case names and simplified:
+  `docs/BACKUP-RESTORE.md`, `docs/MANAGEMENT-API.md` and
+  `docs/CLIENT-INTEGRATIONS.md`. The internal history-rewrite note and
+  provider-terms review are removed from the tree.
+- Telemetry policy leads with plain-language privacy commitments
+  (`docs/TELEMETRY.md`).
 
 ## [0.1.0] - 2026-11-20
 
