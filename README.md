@@ -14,23 +14,57 @@
 
 ---
 
-## Why Tiller exists
-
-1. **Every tool had its own (bad) model selector.** Some bury it in settings, some want model IDs in config files, some barely support changing models at all. Tiller moves model selection out of the tool and into one control panel — change it without touching the clients.
-2. **Cheap and free API access is useful — until it rate-limits.** Tiller gives virtual models an **ordered fallback chain**, so a limited provider is useful without becoming a single point of failure.
-3. **Provider API keys were scattered everywhere.** Enter provider credentials once in Tiller; clients only ever receive a Tiller key.
-
----
-
 ## What Tiller does
 
-Tiller sits between your LLM clients and your upstream providers. Clients keep a stable **endpoint, API key and model name**. You change what sits behind it — a route change applies to new requests immediately. Regardless of what model the client requests, Tiller sends the request to your selected model and the client need know no difference. No restart, no CLI, no config editing. Steer a client key from the control panel by picking any real or virtual model:
+Switch models without reconfiguring your tools.
+
+Tiller is a self-hosted LLM router. Point your tools at one endpoint and give each its own key. Change one tool’s route in the web UI and its next request uses the new model. Same URL, same key, same model name. Your other tools stay put.
 
 <p align="center">
   <img src="assets/media/screenshots/tiller_model_switch.gif" width="840" alt="Instant model switch from the Tiller control panel">
 </p>
 
-> **Tiller does not try to choose the model for you. It gives you the tiller.**
+---
+## Quick Start
+
+1. **Prepare a directory:**
+
+   ```bash
+   mkdir tiller-router && cd tiller-router
+   ```
+
+2. **Create a `docker-compose.yml`:**
+
+    ```yaml
+    services:
+      tiller-router:
+        image: ghcr.io/dellarb/tiller-router:latest
+        ports:
+          - "8080:8080"
+        volumes:
+          - ./data:/data
+        restart: unless-stopped
+    ```
+
+3. **Start Tiller:**
+
+   ```bash
+   docker compose up -d
+   ```
+
+    Then open `http://localhost:8080`. The first visitor gets a one-time setup page to create the administrator credential (8+ characters) and is signed straight in to a guided onboarding wizard. Once configured, the setup page is gone permanently — sign in from the login screen.
+
+### First steps
+
+1. **Add a provider** — in **Providers**, `+ Add provider`. Choose the type, name the instance, add its API credential. Tiller discovers the model catalogue where supported.
+
+2. **Create a client key** — for the simplest setup: `Type: Single`, `Client model: main`, `Route: main/coding`. Tiller shows the client secret once.
+
+3. **OPTIONAL*** - Create a virtual model - if you want to map different model names or have a fallback chain in case of failure.
+
+4. **Point your tool at Tiller** — for an OpenAI-compatible client: `Base URL: http://localhost:8080/v1`, `API key: <your Tiller client key>`, `Model: main`.
+
+Now steer the real route from Tiller instead of changing the client.
 
 ---
 
@@ -117,52 +151,11 @@ Tiller includes adapters for a broad set of native and OpenAI-compatible provide
 
 ---
 
-## Install
 
-### Option 1 — Prebuilt image (recommended)
-
-1. **Prepare a directory:**
-
-   ```bash
-   mkdir tiller-router && cd tiller-router
-   ```
-
-2. **Create a `docker-compose.yml`:**
-
-    ```yaml
-    services:
-      tiller-router:
-        image: ghcr.io/dellarb/tiller-router:latest
-        ports:
-          - "8080:8080"
-        volumes:
-          - ./data:/data
-        restart: unless-stopped
-    ```
-
-3. **Start Tiller:**
-
-   ```bash
-   docker compose up -d
-   ```
-
-    Then open `http://localhost:8080`. The first visitor gets a one-time setup page to create the administrator credential (8+ characters) and is signed straight in to a guided onboarding wizard. Once configured, the setup page is gone permanently — sign in from the login screen.
-
-### First steps
-
-1. **Add a provider** — in **Providers**, `+ Add provider`. Choose the type, name the instance, add its API credential. Tiller discovers the model catalogue where supported.
-
-2. **Create a client key** — for the simplest setup: `Type: Single`, `Client model: main`, `Route: main/coding`. Tiller shows the client secret once.
-
-3. **OPTIONAL*** - Create a virtual model - if you want to map different model names or have a fallback chain in case of failure.
-
-4. **Point your tool at Tiller** — for an OpenAI-compatible client: `Base URL: http://localhost:8080/v1`, `API key: <your Tiller client key>`, `Model: main`.
-
-Now steer the real route from Tiller instead of changing the client.
 
 ---
 
-### Option 2 — Build from source
+## Build From Source
 
 ```bash
 git clone https://github.com/dellarb/tiller-router.git
