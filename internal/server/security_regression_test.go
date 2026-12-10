@@ -280,3 +280,120 @@ func TestSpoofedForwardedProtoFromUntrustedPeerDoesNotSetSecureCookie(t *testing
 		t.Fatalf("untrusted forwarded proto unexpectedly marked cookie Secure: %q", resp.Header.Get("Set-Cookie"))
 	}
 }
+
+// TestSameOriginRequestLocalHTTPSProxyTermination covers the narrow local-mode
+// allowance for an HTTPS-terminating reverse proxy: the browser Origin is
+// https while the upstream request is plain HTTP with the Host preserved. The
+// allowance requires explicit Sec-Fetch-Site: same-origin and an exact
+// host:port match; hosted validation is unchanged.
+func TestSameOriginRequestLocalHTTPSProxyTermination(t *testing.T) {
+	t.Parallel()
+	local := &Server{config: config.Config{Mode: config.ModeLocal}}
+	localTrusted := &Server{config: config.Config{Mode: config.ModeLocal, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}}}
+	hosted := &Server{config: config.Config{Mode: config.ModeHosted, PublicURL: "https://app.example.com"}}
+	tests := []struct {
+		name     string
+		server   *Server
+		host     string
+		remote   string
+		origin   string
+		site     string
+		xfp      string
+		platform bool
+		want     bool
+	}{
+		{name: "direct http exact origin", server: local, host: "tiller.example.com", origin: "http://tiller.example.com", site: "same-origin", want: true},
+		{name: "direct http exact origin without fetch metadata", server: local, host: "tiller.example.com", origin: "http://tiller.example.com", want: true},
+		{name: "missing origin allowed for non-browser clients", server: local, host: "tiller.example.com", want: true},
+		{name: "https origin via terminating proxy with fetch metadata", server: local, host: "tiller.example.com", origin: "https://tiller.example.com", site: "same-origin", want: true},
+		{name: "https origin via terminating proxy with port", server: local, host: "tiller.example.com:8443", origin: "https://tiller.example.com:8443", site: "same-origin", want: true},
+		{name: "https origin without fetch metadata denied", server: local, host: "tiller.example.com", origin: "https://tiller.example.com", want: false},
+		{name: "https origin with fetch none denied", server: local, host: "tiller.example.com", origin: "https://tiller.example.com", site: "none", want: false},
+		{name: "https origin with cross-site fetch metadata denied", server: local, host: "tiller.example.com", origin: "https://tiller.example.com", site: "cross-site", want: false},
+		{name: "https origin different host denied", server: local, host: "tiller.example.com", origin: "https://evil.example.com", site: "same-origin", want: false},
+		{name: "https origin different port denied", server: local, host: "tiller.example.com:8443", origin: "https://tiller.example.com", site: "same-origin", want: false},
+		{name: "https origin with path denied", server: local, host: "tiller.example.com", origin: "https://tiller.example.com/login", site: "same-origin", want: false},
+		{name: "https origin with credentials denied", server: local, host: "tiller.example.com", origin: "https://user@tiller.example.com", site: "same-origin", want: false},
+		{name: "https origin with query denied", server: local, host: "tiller.example.com", origin: "https://tiller.example.com?next=/", site: "same-origin", want: false},
+		{name: "trusted proxy https exact origin retained", server: localTrusted, host: "tiller.example.com", remote: "203.0.113.9:54321", origin: "https://tiller.example.com", xfp: "https", want: true},
+		{name: "hosted exact public origin retained", server: hosted, host: "app.example.com", origin: "https://app.example.com", site: "same-origin", want: true},
+		{name: "hosted http origin denied despite fetch metadata", server: hosted, host: "app.example.com", origin: "http://app.example.com", site: "same-origin", want: false},
+		{name: "hosted non-public host denied despite fetch metadata", server: hosted, host: "proxy.example.com", origin: "https://proxy.example.com", site: "same-origin", want: false},
+		{name: "hosted platform listener unchanged", server: hosted, host: "console.example.com", origin: "https://console.example.com", site: "same-origin", platform: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := httptest.NewRequest(http.MethodPost, "http://"+tt.host+"/api/admin/session", nil)
+			if tt.remote != "" {
+				r.RemoteAddr = tt.remote
+			}
+			if tt.origin != "" {
+				r.Header.Set("Origin", tt.origin)
+			}
+			if tt.site != "" {
+				r.Header.Set("Sec-Fetch-Site", tt.site)
+			}
+			if tt.xfp != "" {
+				r.Header.Set("X-Forwarded-Proto", tt.xfp)
+			}
+			if tt.platform {
+				r = r.WithContext(context.WithValue(r.Context(), platformListenerContextKey{}, true))
+			}
+			if got := tt.server.sameOriginRequest(r); got != tt.want {
+				t.Fatalf("sameOriginRequest() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestAdminLoginBehindHTTPSOriginWithoutTrustedProxy proves a stock local
+// install (no public URL, no trusted proxies) accepts a browser login whose
+// HTTPS Origin arrived over plain HTTP from a terminating proxy, while the
+// same request without Fetch Metadata is denied and the session cookie policy
+// is unchanged (no Secure without a trusted signal or the explicit flag).
+func TestAdminLoginBehindHTTPSOriginWithoutTrustedProxy(t *testing.T) {
+	t.Parallel()
+	app, _ := newSecurityTestServer(t, config.Config{TillerUser: "admin", TillerUserPassword: "correct horse", DataDir: t.TempDir(), ListenAddr: ":8080"})
+	router := httptest.NewServer(app.Handler())
+	t.Cleanup(router.Close)
+	host := strings.TrimPrefix(router.URL, "http://")
+
+	login := func(headers map[string]string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, router.URL+"/api/admin/session", strings.NewReader(`{"username":"admin","password":"correct horse"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		resp, err := router.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Set-Cookie")
+	}
+
+	if status, _ := login(map[string]string{"Origin": "https://" + host}); status != http.StatusBadRequest {
+		t.Fatalf("https login without fetch metadata = %d, want 400", status)
+	}
+	if status, _ := login(map[string]string{"Origin": "https://evil.example.com", "Sec-Fetch-Site": "same-origin"}); status != http.StatusBadRequest {
+		t.Fatalf("cross-site https login = %d, want 400", status)
+	}
+	if status, _ := login(map[string]string{"Origin": "http://" + host}); status != http.StatusOK {
+		t.Fatalf("direct http login = %d, want 200", status)
+	}
+	status, setCookie := login(map[string]string{"Origin": "https://" + host, "Sec-Fetch-Site": "same-origin"})
+	if status != http.StatusOK {
+		t.Fatalf("https-origin login behind terminating proxy = %d, want 200", status)
+	}
+	if !strings.Contains(setCookie, sessionCookie+"=") {
+		t.Fatalf("https-origin login did not set a session cookie: %q", setCookie)
+	}
+	if strings.Contains(setCookie, "; Secure") {
+		t.Fatalf("stock local login unexpectedly marked cookie Secure: %q", setCookie)
+	}
+}

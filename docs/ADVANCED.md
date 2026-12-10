@@ -107,6 +107,12 @@ destination validation and SSRF protection. Docker network isolation is only
 defense in depth; it is not a substitute for the application policy or an
 optional VPS firewall hardening rule.
 
+## Local mode behind a reverse proxy
+
+A stock local install works behind an HTTPS-terminating proxy (Nginx Proxy Manager, Caddy, etc.) at the hostname root with no `TILLER_PUBLIC_URL`, `TILLER_TRUSTED_PROXY`, or other app settings: the proxy terminates TLS and forwards plain HTTP, preserving the `Host` header. First-run setup and password login accept the browser's `https` Origin only when Fetch Metadata reports `Sec-Fetch-Site: same-origin` and the Origin host and port exactly match the preserved `Host`; direct plain-HTTP LAN access is unchanged. If the proxy rewrites `Host`, setup/login are rejected as not same-origin.
+
+Keep the published backend port private (host firewall, loopback, or a private interface) so the proxy is the only way in. The remaining settings are separate opt-ins: `TILLER_TRUSTED_PROXY` (the direct proxy's IP/CIDR) for accurate per-client IP rate limiting and audit — without it, proxied clients share the proxy's limiter bucket — and `TILLER_ADMIN_COOKIE_SECURE=true` on HTTPS-only deployments to mark the admin session cookie `Secure`. Passkeys are likewise separate: in local mode they require `TILLER_PUBLIC_URL` set to the exact public HTTPS origin.
+
 ## Front-door request limits
 
 Tiller meters a logged-in account's console traffic (dashboard and API tokens

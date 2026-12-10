@@ -86,6 +86,15 @@ services:
       # Leave unset to disable proxy-header trust.
       TILLER_TRUSTED_PROXY: ${TILLER_TRUSTED_PROXY:-}
 
+      # Local mode behind an HTTPS-terminating reverse proxy (NPM / Caddy) at
+      # the hostname root needs no app settings for first-run setup or login,
+      # as long as the proxy preserves the Host header. Keep the published
+      # backend port below private (firewall, loopback, or a private
+      # interface) so the proxy is the only way in. TILLER_TRUSTED_PROXY above
+      # is only for accurate per-client IP limits/audit; setting
+      # TILLER_ADMIN_COOKIE_SECURE=true above only upgrades the session
+      # cookie to Secure on HTTPS-only deployments.
+
       # Admin-only memory/pprof debug endpoints (GET /api/admin/debug/memory and
       # /api/admin/debug/pprof/*). Off by default; enable only while diagnosing.
       # Never leave enabled on an exposed deployment.

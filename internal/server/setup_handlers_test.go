@@ -329,3 +329,35 @@ func TestHostedRuntimePayloadUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// TestSetupBehindHTTPSOriginWithoutTrustedProxy proves a fresh stock local
+// install can be claimed through an HTTPS-terminating proxy (browser HTTPS
+// Origin over plain upstream HTTP, Host preserved, no public URL or trusted
+// proxies configured). The same claim without Fetch Metadata, or from a
+// different host, stays denied and does not configure a credential.
+func TestSetupBehindHTTPSOriginWithoutTrustedProxy(t *testing.T) {
+	t.Parallel()
+	app, api := firstRunHarness(t)
+	host := strings.TrimPrefix(api.base, "http://")
+	body := map[string]any{"username": "owner", "password": "wizard-password"}
+
+	status, payload, _ := api.requestWithHeaders("POST", "/api/admin/setup", body, map[string]string{"Origin": "https://" + host})
+	if status != http.StatusBadRequest || errorCode(payload) != "invalid_request" {
+		t.Fatalf("setup with https origin and no fetch metadata = %d %v, want 400 invalid_request", status, payload)
+	}
+	status, payload, _ = api.requestWithHeaders("POST", "/api/admin/setup", body, map[string]string{"Origin": "https://evil.example.com", "Sec-Fetch-Site": "same-origin"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("setup from different host = %d %v, want 400", status, payload)
+	}
+	if app.sessions.CredentialConfigured() {
+		t.Fatal("denied setup attempts configured a credential")
+	}
+
+	status, payload, _ = api.requestWithHeaders("POST", "/api/admin/setup", body, map[string]string{"Origin": "https://" + host, "Sec-Fetch-Site": "same-origin"})
+	if status != http.StatusOK || payload["authenticated"] != true {
+		t.Fatalf("setup behind https-terminating proxy = %d %v, want 200 authenticated", status, payload)
+	}
+	if !app.sessions.CredentialConfigured() {
+		t.Fatal("setup behind https-terminating proxy did not configure a credential")
+	}
+}

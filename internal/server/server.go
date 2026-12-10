@@ -1357,8 +1357,19 @@ func (s *Server) secureRequest(r *http.Request) bool {
 // scheme://Host. A missing Origin is allowed for non-browser clients (they
 // still must send a JSON content type); a present Sec-Fetch-Site of
 // "same-origin" or "none" is also accepted.
+//
+// One narrow local-mode exception: behind an HTTPS-terminating reverse proxy
+// (NPM/Caddy) the browser Origin is https://Host while this server sees plain
+// HTTP with the Host preserved. That scheme-only mismatch is accepted only
+// when Fetch Metadata explicitly reports Sec-Fetch-Site: same-origin and the
+// Origin is a clean serialized origin (no credentials, path, query, or
+// fragment) whose host and port exactly match the request Host. No forwarded
+// header is trusted for this, and there is no fallback when Fetch Metadata is
+// absent. Hosted mode (including the dedicated platform listener) is
+// unchanged.
 func (s *Server) sameOriginRequest(r *http.Request) bool {
-	if site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); site != "" {
+	site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+	if site != "" {
 		if !strings.EqualFold(site, "same-origin") && !strings.EqualFold(site, "none") {
 			return false
 		}
@@ -1382,7 +1393,13 @@ func (s *Server) sameOriginRequest(r *http.Request) bool {
 	if s.secureRequest(r) {
 		scheme = "https"
 	}
-	return strings.EqualFold(parsed.Scheme, scheme) && strings.EqualFold(parsed.Host, r.Host)
+	if strings.EqualFold(parsed.Scheme, scheme) && strings.EqualFold(parsed.Host, r.Host) {
+		return true
+	}
+	if s.config.Mode != config.ModeHosted && scheme == "http" && strings.EqualFold(parsed.Scheme, "https") && strings.EqualFold(site, "same-origin") && parsed.User == nil && parsed.Opaque == "" && parsed.Path == "" && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == "" {
+		return strings.EqualFold(parsed.Host, r.Host)
+	}
+	return false
 }
 
 // tenantKey joins an account id with a tenant-variable cache/state key so a
