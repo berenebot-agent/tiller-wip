@@ -64,8 +64,18 @@ func (s *Server) hydrateQuotaCredential(ctx context.Context, ref providerquota.P
 	return p.Credential, nil
 }
 
-// quotaEndpoint returns cached results immediately and initiates due checks
-// only for the authenticated account's quota-capable providers.
+// quotaWaitTimeout bounds the optional wait on GET /api/admin/quota?wait=1.
+// It is a variable so server tests can shrink the budget.
+var quotaWaitTimeout = 20 * time.Second
+
+// quotaWaitPollInterval controls how often a waiting quota request checks for
+// completion. It does not initiate additional upstream checks.
+var quotaWaitPollInterval = 25 * time.Millisecond
+
+// quotaEndpoint returns cached results immediately by default and initiates due
+// checks only for the authenticated account's quota-capable providers. With
+// wait=1 it waits, up to quotaWaitTimeout, for checks currently in flight, then
+// returns the latest snapshot/status (including stale data on timeout).
 func (s *Server) quotaEndpoint(w http.ResponseWriter, r *http.Request) {
 	accountID := s.scope(r).AccountID()
 	if s.quota == nil {
@@ -95,8 +105,40 @@ func (s *Server) quotaEndpoint(w http.ResponseWriter, r *http.Request) {
 	for _, ref := range registered {
 		s.quota.TriggerIfDue(accountID, ref.ProviderID, now)
 	}
+	if r.URL.Query().Get("wait") == "1" {
+		s.waitForQuotaChecks(r, accountID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"providers":   s.quota.SnapshotForAccount(accountID),
 		"poll_status": s.quota.PollStatesForAccount(accountID),
 	})
+}
+
+// waitForQuotaChecks joins checks already running for this account. It does not
+// force a refresh or extend the per-provider cadence; callers always receive a
+// response with the newest available snapshot, even when the wait expires.
+func (s *Server) waitForQuotaChecks(r *http.Request, accountID string) {
+	deadline := time.NewTimer(quotaWaitTimeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(quotaWaitPollInterval)
+	defer ticker.Stop()
+	for {
+		refreshing := false
+		for _, status := range s.quota.PollStatesForAccount(accountID) {
+			if status.Refreshing {
+				refreshing = true
+				break
+			}
+		}
+		if !refreshing {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+		}
+	}
 }
