@@ -1446,6 +1446,46 @@ await page.request.delete(`/api/admin/virtual-models/${virtual.id}`, { headers: 
 await page.request.delete(`/api/admin/virtual-groups/${group.id}`, { headers: { 'X-CSRF-Token': csrf } });
 });
 
+test('mobile: virtual model card exposes usage strip and a scoped Activity button', async ({ page }) => {
+await page.setViewportSize({ width: 390, height: 844 });
+await openAdmin(page);
+const csrf = await adminCsrf(page);
+const providerName = 'vm-mobile-activity';
+const provider = await createProvider(page, csrf, providerName);
+const modelsRes = await page.request.get('/api/admin/models?all=1');
+const real = (await modelsRes.json()).data.find(m => m.provider_name === providerName && m.upstream_model_id === 'mock-model');
+expect(real).toBeTruthy();
+
+const groupRes = await page.request.post('/api/admin/virtual-groups', { headers: { 'X-CSRF-Token': csrf }, data: { name: 'vm-mobile-activity-vg' } });
+expect(groupRes.status()).toBe(201);
+const group = await groupRes.json();
+const virtualRes = await page.request.post('/api/admin/virtual-models', { headers: { 'X-CSRF-Token': csrf }, data: { group_id: group.id, name: 'mobile-activity', routing_mode: 'fixed', targets: [{ provider_model_id: real.id, enabled: true }] } });
+expect(virtualRes.status()).toBe(201);
+const virtual = await virtualRes.json();
+
+await page.goto('/#virtual');
+await expect(page.locator('#view-virtual')).toBeVisible();
+const card = page.locator('.virtual-model-card', { hasText: 'vm-mobile-activity-vg/mobile-activity' });
+await expect(card).toBeVisible();
+
+// The usage strip mirrors the real-model mobile card: one 1h/24h/7d cell per
+// window, visible without expanding the card.
+await expect(card.locator('.mobile-card-usage > span')).toHaveCount(3);
+await expect(card.locator('.mobile-card-usage')).toBeVisible();
+
+await card.locator('.mobile-card-head').click();
+const activity = card.getByRole('button', { name: 'Activity', exact: true });
+await expect(activity).toBeVisible();
+await expect(activity).toBeInViewport();
+await activity.click();
+await expect(page.locator('#activity-dialog')).toBeVisible();
+await expect(page.locator('#activity-title')).toContainText('mobile-activity');
+await page.locator('#done-activity').click();
+
+await page.request.delete(`/api/admin/virtual-models/${virtual.id}`, { headers: { 'X-CSRF-Token': csrf } });
+await page.request.delete(`/api/admin/virtual-groups/${group.id}`, { headers: { 'X-CSRF-Token': csrf } });
+});
+
 test('provider picker searches the full catalogue, configures defaults, and serves local logos', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAdmin(page);
