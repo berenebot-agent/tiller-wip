@@ -82,6 +82,27 @@ func isAllowedCredentialField(tag, token string) bool {
 	return false
 }
 
+// pickerAutocompleteToken is the shared token applied by the combobox widget
+// in app.js. Browsers ignore unknown tokens, so an unrecognised model or route
+// picker never earns a "save password?" prompt; combined with a neutral field
+// name and the manager opt-outs it also stops managers treating it as login.
+const (
+	pickerAutocompleteToken       = "tiller-picker"
+	pickerAutocompleteTokenSource = "COMBINED_PICKER_AUTOCOMPLETE"
+)
+
+// isCredentialName reports whether a field name looks like a login identifier
+// that a browser or password manager would offer to fill.
+func isCredentialName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, banned := range []string{"user", "email", "login", "pass", "account"} {
+		if strings.Contains(lower, banned) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestFreeTextFieldsDisableAutofill(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
@@ -106,6 +127,16 @@ func TestFreeTextFieldsDisableAutofill(t *testing.T) {
 				if !hasManagerIgnoreOptOuts(tag) {
 					t.Errorf("%s: field with autocomplete=off must carry every password-manager opt-out (%s): %s", name, strings.Join(managerIgnoreOptOuts, ", "), tag)
 				}
+			case pickerAutocompleteToken, "${" + pickerAutocompleteTokenSource + "}", "'+" + pickerAutocompleteTokenSource + "+'":
+				// The token itself, or a template/concatenation expression
+				// that resolves to it at runtime. Either way the picker must
+				// carry the manager opt-outs and must not look like a login.
+				if !hasManagerIgnoreOptOuts(tag) {
+					t.Errorf("%s: combobox picker must carry every password-manager opt-out (%s): %s", name, strings.Join(managerIgnoreOptOuts, ", "), tag)
+				}
+				if isCredentialName(attrValue(nameAttrPattern, tag)) {
+					t.Errorf("%s: combobox picker must not carry a credential-ish name: %s", name, tag)
+				}
 			case "current-password", "new-password":
 				if !strings.Contains(tag, `type="password"`) {
 					t.Errorf("%s: autocomplete=%s on a non-password field: %s", name, token, tag)
@@ -123,6 +154,39 @@ func TestFreeTextFieldsDisableAutofill(t *testing.T) {
 			default:
 				t.Errorf("%s: unexpected autocomplete token %q: %s", name, token, tag)
 			}
+		}
+	}
+}
+
+// Combobox pickers are rendered by app.js (template strings and DOM APIs), so
+// the tag scan above only sees the literal markup. Assert the widget itself
+// applies the suppressing token and the neutral name, and that no picker
+// literal regressed to autocomplete="off" on a credential-ish name.
+func TestComboboxPickersSuppressPasswordManagers(t *testing.T) {
+	t.Parallel()
+	body, err := fs.ReadFile(files, "assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(body)
+	for _, fragment := range []string{
+		`const COMBINED_PICKER_AUTOCOMPLETE = '` + pickerAutocompleteToken + `'`,
+		`input.setAttribute('autocomplete', COMBINED_PICKER_AUTOCOMPLETE)`,
+		`input.setAttribute('name', input.getAttribute('name') || 'filter_query')`,
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Errorf("app.js: combobox widget missing %q", fragment)
+		}
+	}
+	// Literal picker markup inside template strings must carry the token and
+	// the opt-outs too; a picker that slips back to autocomplete="off" would
+	// earn the save-password prompt this test exists to prevent.
+	for _, tag := range inputTagPattern.FindAllString(source, -1) {
+		if !strings.Contains(tag, pickerAutocompleteToken) {
+			continue
+		}
+		if !hasManagerIgnoreOptOuts(tag) {
+			t.Errorf("app.js: picker input missing password-manager opt-outs: %s", tag)
 		}
 	}
 }
