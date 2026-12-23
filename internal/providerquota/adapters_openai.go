@@ -61,21 +61,27 @@ func fetchCodex(ctx context.Context, client *http.Client, cred Credential) (Snap
 }
 
 type codexWindow struct {
-	UsedPercent        float64 `json:"used_percent"`
-	LimitWindowSeconds int     `json:"limit_window_seconds"`
-	ResetAt            int64   `json:"reset_at"`
+	UsedPercent        *float64 `json:"used_percent"`
+	LimitWindowSeconds int      `json:"limit_window_seconds"`
+	ResetAt            int64    `json:"reset_at"`
 }
 
 func codexWindowView(label string, w *codexWindow) *Window {
 	if w == nil {
 		return nil
 	}
-	out := Window{Label: label, UsedPercent: percentPtr(w.UsedPercent)}
+	out := Window{Label: label}
+	if w.UsedPercent != nil {
+		out.UsedPercent = percentPtr(*w.UsedPercent)
+	}
 	if w.ResetAt > 0 {
 		t := time.Unix(w.ResetAt, 0).UTC()
 		out.ResetsAt = &t
 	}
 	if w.LimitWindowSeconds > 0 {
+		if w.LimitWindowSeconds <= 366*86400 {
+			out.duration = time.Duration(w.LimitWindowSeconds) * time.Second
+		}
 		out.Label = windowLabel(w.LimitWindowSeconds, label)
 	}
 	return &out
@@ -144,7 +150,7 @@ func claudeWindowView(label string, w *claudeWindow) *Window {
 	if w == nil {
 		return nil
 	}
-	out := Window{Label: label}
+	out := Window{Label: label, duration: map[string]time.Duration{"5h": 5 * time.Hour, "7d": 7 * 24 * time.Hour}[label]}
 	if w.Utilization != nil {
 		out.UsedPercent = percentPtr(*w.Utilization)
 	}

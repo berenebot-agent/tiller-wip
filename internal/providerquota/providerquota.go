@@ -45,6 +45,9 @@ type Snapshot struct {
 // 0-100 when known; Remaining is a provider-native remaining amount when the
 // provider reports one. ResetsAt is an absolute reset time when known.
 type Window struct {
+	duration  time.Duration
+	estimated bool
+	*Pace
 	Label       string     `json:"label"`
 	UsedPercent *float64   `json:"used_percent,omitempty"`
 	Remaining   *float64   `json:"remaining,omitempty"`

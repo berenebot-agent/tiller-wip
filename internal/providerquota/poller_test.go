@@ -332,6 +332,16 @@ func TestFetchOllamaCloudBalance(t *testing.T) {
 	if got := *snap.Windows[1].UsedPercent; got < 81.4 || got > 81.5 {
 		t.Fatalf("weekly used pct = %v, want ~81.45", got)
 	}
+	snap.Available = true // Set by the poller after a successful adapter call.
+	snap.FetchedAt = snap.Windows[0].ResetsAt.Add(-3 * time.Hour)
+	windows := snap.withPace(snap.FetchedAt).Windows
+	if windows[0].Pace == nil || !windows[0].Estimated || windows[0].Elapsed != 40 || windows[1].Pace == nil || windows[1].Estimated {
+		t.Fatalf("unexpected Ollama pace: %+v", windows)
+	}
+	snap.FetchedAt = snap.FetchedAt.Add(-3 * time.Hour)
+	if snap.withPace(snap.FetchedAt).Windows[0].Pace != nil {
+		t.Fatal("estimated session cannot exceed five hours")
+	}
 }
 
 // TestFetchOllamaCloudBalancePurchasedCovered: a non-zero purchased balance is

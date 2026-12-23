@@ -1084,6 +1084,23 @@ const quotaProviderTypes = ['codex-subscription', 'claude-subscription', 'github
 // the label, an inline bar, the used percentage and a short reset countdown.
 // The plan name and freshness line are deliberately omitted to keep the card
 // short.
+function quotaPaceLabel(w) {
+  if (!Number.isFinite(w.elapsed_percent) || !Number.isFinite(w.pace_delta) ||
+      !(Date.parse(w.resets_at) > Date.now())) return '';
+  const prefix = w.pace_estimated ? "Est. (5h) · " : "";
+  if (w.pace_status === "on_pace") return prefix + "On pace";
+  const direction = w.pace_status === 'over_pace' ? 'over' : 'under';
+  return prefix + `${Math.round(Math.abs(w.pace_delta))} pp ${direction} pace`;
+}
+
+function quotaBar(w, pct) {
+  const bar = `<progress max="100" value="${pct}" aria-label="${h(w.label)} quota used"></progress>`;
+  const label = quotaPaceLabel(w);
+  if (!label) return bar;
+  const x = Math.max(0, Math.min(100, w.elapsed_percent));
+  return `<div class="quota-track">${bar}<svg aria-hidden="true" width="100%" height="12"><line x1="${x}%" x2="${x}%" y1="0" y2="12" stroke="currentColor" stroke-width="2"/></svg></div><small class="quota-pace" title="Difference in percentage points from steady usage at the last check">${Math.round(x)}% elapsed · ${label}</small>`;
+}
+
 function providerQuotaDataHTML(provider) {
   if (!quotaProviderTypes.includes(provider.type)) return '';
   const snap = state.providerQuota?.[provider.id];
@@ -1109,7 +1126,7 @@ function providerQuotaDataHTML(provider) {
     else if (w.remaining != null) value = `<span class="provider-quota-value"><b>$${Number(w.remaining).toFixed(2)}</b> left</span>`;
     // Tone escalates as a window fills so an exhausted limit reads at a glance.
     const tone = pct == null ? '' : pct >= 90 ? ' is-critical' : pct >= 75 ? ' is-warn' : '';
-    return `<div class="provider-quota-window${tone}"><div class="provider-quota-head"><span class="provider-quota-label"><strong>${h(w.label)}</strong>${reset ? `<small>${h(reset)}</small>` : ''}</span>${value}</div>${pct == null ? '' : `<progress max="100" value="${pct}" aria-label="${h(w.label)} quota used"></progress>`}</div>`;
+    return `<div class="provider-quota-window${tone}"><div class="provider-quota-head"><span class="provider-quota-label"><strong>${h(w.label)}</strong>${reset ? `<small>${h(reset)}</small>` : ''}</span>${value}</div>${pct == null ? '' : quotaBar(w, pct)}</div>`;
   });
   // Show up to three bars inline (5h/weekly/monthly for plan providers);
   // collapse anything beyond that (e.g. org spend caps) behind a toggle.
@@ -3767,7 +3784,8 @@ function renderQuotaProvider(snap) {
   const windows = (snap.windows || []).map(w => {
     if (w.used_percent != null) {
       const pct = Math.round(w.used_percent);
-      return `<span class="quota-window"><small>${h(w.label)}</small><b>${pct}% used</b></span>`;
+      const pace = quotaPaceLabel(w);
+      return `<span class="quota-window"><small>${h(w.label)}</small><b>${pct}% used</b>${pace ? `<small>${pace}</small>` : ''}</span>`;
     }
     if (w.remaining != null) {
       return `<span class="quota-window"><small>${h(w.label)}</small><b>${Number(w.remaining).toLocaleString()} left</b></span>`;

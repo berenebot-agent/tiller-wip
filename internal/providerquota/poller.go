@@ -280,9 +280,13 @@ func (p *Poller) SnapshotForAccount(accountID string) map[string]Snapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	prefix := accountID + "\x00"
+	now := time.Now()
 	out := map[string]Snapshot{}
 	for k, s := range p.snap {
 		if len(k) > len(prefix) && k[:len(prefix)] == prefix {
+			if !p.failed[k] {
+				s = s.withPace(now)
+			}
 			out[k[len(prefix):]] = s
 		}
 	}

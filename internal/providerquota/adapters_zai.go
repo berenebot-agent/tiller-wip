@@ -177,6 +177,12 @@ func fetchOllamaBalance(ctx context.Context, client *http.Client, url string, he
 			return
 		}
 		out := Window{Label: label, UsedPercent: percentPtr(100 - *w.RemainingPercent)}
+		if label == "weekly" {
+			out.duration = 7 * 24 * time.Hour
+		} else if label == "session" {
+			// The balance API gives a reset time but no session length.
+			out.duration, out.estimated = 5*time.Hour, true
+		}
 		if w.ResetsAt != "" {
 			if t, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil {
 				u := t.UTC()
