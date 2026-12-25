@@ -977,6 +977,11 @@ input.switch:checked{background:var(--blue)}
 .provider-quota-window progress::-moz-progress-bar{background:var(--bar);border-radius:999px}
 .provider-quota-status{display:flex;align-items:center;gap:7px;margin:0;color:var(--text-2);font-size:var(--fs-sm)}
 .provider-quota-status.is-attention::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:#d08c1f}
+.provider-quota-status.is-failed{color:var(--red-dark)}
+.provider-quota-status.is-failed::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--red)}
+.provider-quota-failed{position:relative}
+.provider-quota-failed>.provider-quota{filter:grayscale(1);opacity:.35}
+.provider-quota-note{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:100%;margin:0;padding:5px 12px;border:1px solid var(--red-line);border-radius:999px;background:var(--paper);box-shadow:var(--shadow-sm);color:var(--red-dark);font:500 var(--fs-sm)/1.4 var(--sans);text-align:center;pointer-events:none}
 .provider-quota details{color:var(--muted);font-size:var(--fs-xs)}.provider-quota details[open]{display:grid;gap:12px}.provider-quota summary{cursor:pointer;width:max-content}
 .provider-card-facts{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 12px;margin-top:auto;padding-top:10px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-xs);line-height:1.5}
 .provider-card-models{white-space:nowrap}.provider-card-models b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}.provider-card-models small{font-size:inherit}

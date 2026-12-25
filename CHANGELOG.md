@@ -7,6 +7,11 @@ a stable `1.0`.
 
 ## [Unreleased]
 
+### Changed
+
+- OAuth provider cards that are disconnected or need signing in again now show a
+  red status badge and grey out the cached quota bars.
+
 ## [0.1.4] - 2026-12-10
 
 ### Upgrade notes

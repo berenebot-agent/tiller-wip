@@ -1057,7 +1057,16 @@ function renderProviders(providers = state.providers) {
   $$('[data-provider-open]').forEach(button => button.onclick = () => openProviderDrawer(button.dataset.providerOpen));
   $$('#providers-cards .provider-card').forEach(card => card.addEventListener('click', event => { if (!event.target.closest('[data-provider-open], summary, a, button, input, select, details')) openProviderDrawer(card.dataset.providerId); }));
 }
+// oauthProblem names why an enabled OAuth provider cannot serve requests, or ''.
+function oauthProblem(provider) {
+  if (!provider.enabled || (state.providerTypes || []).find(item => item.type === provider.type)?.auth_mode !== 'oauth') return '';
+  if (provider.credential_configured === false) return 'Disconnected';
+  if (provider.auth_state === 'reconnect_required') return 'Reconnect needed';
+  if (provider.auth_state === 'unavailable') return 'Sign-in failing';
+  return '';
+}
 function providerCard(provider) {
+  const problem = oauthProblem(provider);
   const healthy = provider.enabled && !provider.last_refresh_error;
   const stateLabel = provider.enabled ? (provider.last_refresh_error ? 'Refresh error' : 'Enabled') : 'Disabled';
   const retired = provider.model_count - provider.available_model_count;
@@ -1065,7 +1074,7 @@ function providerCard(provider) {
   const refreshed = provider.last_refresh_at ? relativeAge(Date.now() - Date.parse(provider.last_refresh_at)) : 'Never';
   const usage = providerQuotaHTML(provider) + providerCostHTML(provider);
   return `<article class="provider-card${provider.enabled ? '' : ' provider-card-disabled'}${provider.last_refresh_error ? ' provider-card-error' : ''}" data-provider-id="${h(provider.id)}" data-provider-name="${h(provider.name.toLowerCase())}" data-provider-type="${h(providerLabel.toLowerCase())}">
-    <button class="provider-card-browse" type="button" data-provider-open="${h(provider.id)}" aria-label="Browse ${h(provider.name)} models">${providerMark(provider.type, providerLabel, 'provider-card-mark')}<span class="provider-card-identity"><strong>${h(provider.name)}</strong><small>${h(providerLabel)}</small></span>${badge(healthy, stateLabel, healthy ? 'good' : provider.enabled ? 'warn' : 'neutral')}</button>
+    <button class="provider-card-browse" type="button" data-provider-open="${h(provider.id)}" aria-label="Browse ${h(provider.name)} models">${providerMark(provider.type, providerLabel, 'provider-card-mark')}<span class="provider-card-identity"><strong>${h(provider.name)}</strong><small>${h(providerLabel)}</small></span>${problem ? badge(false, problem) : badge(healthy, stateLabel, healthy ? 'good' : provider.enabled ? 'warn' : 'neutral')}</button>
     ${provider.last_refresh_error ? `<p class="provider-card-alert">${h(provider.last_refresh_error)}</p>` : ''}
     ${usage ? `<div class="provider-usage">${usage}</div>` : ''}
     <div class="provider-card-facts"><span class="provider-card-models"><b>${h(provider.available_model_count)}</b> ${provider.available_model_count === 1 ? 'model' : 'models'}${retired ? `<small> +${h(retired)} retired</small>` : ''}</span><span class="provider-card-protocols" aria-label="API">${(provider.protocols || []).map(p => `<span class="protocol">${h(p)}</span>`).join('') || '<span class="protocol">default</span>'}</span><span class="provider-card-refreshed" title="Models refreshed ${h(date(provider.last_refresh_at))}">refreshed ${h(refreshed)}</span></div>
@@ -1095,6 +1104,9 @@ function providerQuotaDataHTML(provider) {
   if (!quotaProviderTypes.includes(provider.type)) return '';
   const snap = state.providerQuota?.[provider.id];
   const status = state.providerQuotaStatus?.[provider.id] || {};
+  const problem = oauthProblem(provider);
+  // Without cached figures, the status line says it instead.
+  if (problem && !(snap?.available && snap.windows?.length)) return `<p class="provider-quota-status is-failed">Quota: ${problem === 'Disconnected' ? 'connect' : 'sign in again'} to see usage</p>`;
   // Not-connected is a pre-condition, not a failure: the provider exists but
   // the OAuth sign-in (or API key) has not supplied a credential yet.
   if (!snap || snap.reason === 'not connected' || status.not_connected) return '<p class="provider-quota-status">Quota: connect to see usage</p>';
@@ -1121,7 +1133,9 @@ function providerQuotaDataHTML(provider) {
   // Show up to three bars inline (5h/weekly/monthly for plan providers);
   // collapse anything beyond that (e.g. org spend caps) behind a toggle.
   const inline = 3;
-  return `<div class="provider-quota">${rows.slice(0, inline).join('')}${rows.length > inline ? `<details><summary>${rows.length - inline} more limits</summary>${rows.slice(inline).join('')}</details>` : ''}</div>`;
+  const html = `<div class="provider-quota">${rows.slice(0, inline).join('')}${rows.length > inline ? `<details><summary>${rows.length - inline} more limits</summary>${rows.slice(inline).join('')}</details>` : ''}</div>`;
+  // Cached figures outlive a lost sign-in; grey them out so they cannot pass as live.
+  return problem ? `<div class="provider-quota-failed">${html}<p class="provider-quota-note">${problem === 'Disconnected' ? 'Reconnect' : 'Sign in again'} to see live usage</p></div>` : html;
 }
 
 // quotaUnavailableLabel turns the poller's reason into short card copy. The
@@ -1157,6 +1171,7 @@ function providerQuotaHTML(provider) {
   const label = status.refreshing ? (lastSuccess || status.last_attempt_at ? 'Refreshing · ' + age : 'Checking quota…')
     : status.not_connected || snapshot?.reason === 'not connected' ? 'Waiting for connection'
     : status.failed ? 'Check failed · ' + age
+    : lastSuccess && oauthProblem(provider) ? 'Last updated ' + quotaAge(lastSuccess)
     : lastSuccess ? 'Updated ' + quotaAge(lastSuccess) : 'Not checked yet';
   const spinner = status.refreshing ? '<span class="provider-quota-spinner" aria-hidden="true"></span>' : '';
   return providerQuotaDataHTML(provider) + '<div class="provider-quota-age" aria-live="polite">' + spinner + h(label) + '</div>';

@@ -62,3 +62,23 @@ test('quota age and spinner show a running check then its cached result', async 
   await expect(card).toContainText('Updated just now');
   await expect(card.locator('progress')).toHaveAttribute('value', '42');
 });
+
+// A lost OAuth sign-in leaves cached quota behind, so the card greys it out.
+test('oauth card greys out cached quota once sign-in is lost', async ({ page }) => {
+  const card = (id, extra) => ({ id, name: id, type: 'codex-subscription', enabled: true, protocols: ['responses'], available_model_count: 1, model_count: 1, credential_configured: true, auth_state: 'connected', ...extra });
+  await page.route(/\/api\/admin\/providers\?/, route => route.fulfill({ json: { data: [card('gone', { credential_configured: false, auth_state: '' }), card('expired', { auth_state: 'reconnect_required' }), card('fine')] } }));
+  await page.route('**/api/admin/models?all=1', route => route.fulfill({ json: { data: [] } }));
+  const snap = { available: true, windows: [{ label: '5h', used_percent: 35 }] };
+  await page.route('**/api/admin/quota', route => route.fulfill({ json: { providers: { gone: snap, expired: snap, fine: snap } } }));
+  await openAdmin(page);
+  await page.locator('a[data-view="providers"]').first().click();
+  for (const [id, label, note] of [['gone', 'Disconnected', 'Reconnect to see live usage'], ['expired', 'Reconnect needed', 'Sign in again to see live usage']]) {
+    const failed = page.locator(`[data-provider-id="${id}"]`);
+    await expect(failed.locator('.badge')).toHaveText(label);
+    await expect(failed.locator('.provider-quota-note')).toHaveText(note);
+  }
+  const fine = page.locator('[data-provider-id="fine"]');
+  await expect(fine.locator('.badge')).toHaveText('Enabled');
+  await expect(fine.locator('progress')).toHaveCount(1);
+  await expect(fine.locator('.provider-quota-note')).toHaveCount(0);
+});
